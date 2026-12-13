@@ -63,7 +63,7 @@ IPHONE_STEP_TIMEOUT = 25
 IPHONE_TOTAL_TIMEOUT = 180
 ANDROID_TOTAL_TIMEOUT = 240
 LOG_FILE = Path(__file__).resolve().with_name("phonecheck_log.txt")
-VERSION = "2026.12.15"
+VERSION = "2026.12.16"
 # Папка с обновлениями в интернете (в ней version.json и phone_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/"
 
@@ -85,6 +85,28 @@ def check_update():
     except Exception:
         pass
     return None
+
+
+def check_update_detail():
+    """Для ручной проверки обновления: ([сообщение, тон], инфо-или-None).
+    инфо = (версия, sha256, что нового), если есть подписанная версия новее."""
+    if not UPDATE_URL.startswith("https://"):
+        return ["Проверка обновлений выключена.", INFO], None
+    try:
+        with urllib.request.urlopen(UPDATE_URL + "version.json", timeout=8) as r:
+            info = json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return ["Не удалось связаться с сервером обновлений — проверьте интернет.", WARN], None
+    try:
+        newer = _ver(str(info["version"])) > _ver(VERSION)
+    except Exception:
+        return ["Сервер обновлений ответил неправильно.", WARN], None
+    if newer and not _update_signed(info):
+        return ["На сервере есть версия новее, но её подпись неверна.", BAD], None
+    if newer:
+        return ([f"Есть новая версия {info['version']}. Нажмите «Обновить до {info['version']}».", WARN],
+                (str(info["version"]), str(info["sha256"]).lower(), str(info.get("notes", ""))))
+    return [f"У вас последняя версия {VERSION}.", OK], None
 
 
 def _update_signed(info):
@@ -702,6 +724,53 @@ def install_samsung_driver(log=print):
         return WARN, "Установка не завершилась вовремя. Проверьте, не осталось ли открытым окно установщика."
     except Exception as e:
         return WARN, f"Не удалось установить драйвер Samsung ({e.__class__.__name__}: {e}). " + hand
+
+
+def setup_components(log=print):
+    """Один раз при установке ставит всё, что нужно для проверки телефонов, чтобы потом ничего не
+    докачивать вручную: скачивает ADB и из папки offline ставит службу Apple и драйвер Samsung, если их
+    ещё нет. Только Windows. Повторный вызов безопасен — уже установленное пропускается, Microsoft Store
+    во время установки не открывается (чтобы не просить ничего качать руками)."""
+    if not IS_WIN:
+        return
+    # ADB для Android (скачивается с сайта Google — ручных действий не требует)
+    try:
+        if not (TOOLS_DIR / "adb.exe").exists():
+            download_adb(log)
+        else:
+            log("ADB уже на месте.")
+    except Exception as e:
+        log(f"ADB пока не скачался ({e.__class__.__name__}) — программа докачает его при первой проверке.")
+    # служба Apple для iPhone — только если её нет; при отсутствии установщика Store не открываем
+    try:
+        q = subprocess.run(["sc", "query", "Apple Mobile Device Service"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, errors="replace", timeout=15,
+                           creationflags=0x08000000)
+        exists, running = q.returncode == 0, "RUNNING" in q.stdout
+        if running:
+            log("Служба Apple уже работает.")
+        elif exists or (APPLE_MSI.exists() and _signed_by(APPLE_MSI, "Apple Inc.")):
+            log("Служба Apple: " + install_apple_service(log)[1])
+        else:
+            log("Служба Apple не ставится сейчас (нет файла offline\\AppleMobileDeviceSupport64.msi) — "
+                "программа предложит её поставить, когда подключат iPhone.")
+    except Exception as e:
+        log(f"Служба Apple: не удалось проверить ({e.__class__.__name__}).")
+    # драйвер Samsung — только если точно не стоит (None = неизвестно, вслепую не ставим) и есть файл
+    try:
+        ok = samsung_driver_ok()
+        if ok:
+            log("Драйвер Samsung уже на месте.")
+        elif ok is None:
+            log("Драйвер Samsung: проверить не удалось — программа предложит поставить его, когда подключат Samsung.")
+        elif SAMSUNG_EXE.exists():
+            log("Драйвер Samsung: " + install_samsung_driver(log)[1])
+        else:
+            log("Драйвер Samsung не ставится сейчас (нет файла offline\\samsung-usb-driver.exe) — "
+                "программа предложит его поставить, когда подключат Samsung.")
+    except Exception as e:
+        log(f"Драйвер Samsung: не удалось проверить ({e.__class__.__name__}).")
+    log("Подготовка компонентов завершена.")
 
 
 # ------------------------------------------------ полный сброс телефона ---
@@ -1800,10 +1869,9 @@ TILES = (
 )
 
 PAGES = (("◉", "Автопроверка", "Блокировки, MDM, рассрочка, батарея и данные устройства"),
-         ("☰", "Ручные тесты", "Отметьте каждый пункт после проверки руками"),
          ("#", "IMEI в базе РФС", "imei.rfs.gov.kz — регистрация телефона в Казахстане"),
          ("≡", "Журнал", "Все проверенные телефоны: поиск по IMEI, модели и серийному номеру"),
-         ("i", "Лицензия", "Версия программы, ключ и код этого компьютера"))
+         ("i", "Настройки", "Версия, обновление, лицензия и код этого компьютера"))
 
 HOWTO = (
     ("iPhone", ["Подключите кабелем и разблокируйте экран",
@@ -2032,7 +2100,7 @@ class App:
         self.page_sub.pack(anchor="w", pady=(px(2), 0))
 
         self.pages = [Scroll(main) for _ in PAGES]
-        self.auto, self.man, self.rfs_box, self.jour_box, self.lic_box = (p.inner for p in self.pages)
+        self.auto, self.rfs_box, self.jour_box, self.lic_box = (p.inner for p in self.pages)
         self.manual, self._built = [], False
         self.entry = None            # строка журнала текущей проверки
         self.lic = license_state()
@@ -2059,7 +2127,6 @@ class App:
     def _build_rest(self):
         if not self._built:
             self._built = True
-            self._build_manual()
             self._build_rfs()
             self._build_journal()
             self._build_license()
@@ -2285,7 +2352,7 @@ class App:
                 p.pack(fill="both", expand=True, padx=(px(36), px(20)), pady=(0, px(24)))
             else:
                 p.pack_forget()
-        self.page_title.configure(text=PAGES[k][1] if k != 2 else "Проверка IMEI в базе РФС")
+        self.page_title.configure(text=PAGES[k][1] if k != 1 else "Проверка IMEI в базе РФС")
         self.page_sub.configure(text=PAGES[k][2])
 
     def _clear(self, w):
@@ -2974,7 +3041,7 @@ class App:
 
     # ---------- РФС ----------
     def _build_rfs(self):
-        page = self.pages[2]
+        page = self.pages[1]
         bg = T["card"]
         c = Card(self.rfs_box, padx=26, pady=22)
         c.pack(fill="x")
@@ -3084,7 +3151,7 @@ class App:
         head = [f"Проверка телефона — {datetime.now():%d.%m.%Y %H:%M}",
                 f"Итог автопроверки: {self.verdict_text or 'не выполнялась'}",
                 f"IMEI: {self.imei1.get()} {self.imei2.get()}".strip(), ""]
-        return head + self.report + self.manual_report()
+        return head + self.report
 
     def _write_report(self):
         """Копия отчёта в папке reports — её открывает журнал."""
@@ -3136,7 +3203,7 @@ class App:
                 f"итог «{prev[-1].get('verdict', '')}». Все проверки — в разделе «Журнал».")
 
     def _build_journal(self):
-        page = self.pages[3]
+        page = self.pages[2]
         bg = T["card"]
         c = Card(self.jour_box, padx=26, pady=22)
         c.pack(fill="x")
@@ -3266,15 +3333,15 @@ class App:
     def _lic_badge(self):
         s = self.lic
         if not s["ok"]:
-            self.nav[4].set_badge("!", tone=BAD)
+            self.nav[3].set_badge("!", tone=BAD)
         elif s["kind"] == "trial" or (s["days"] is not None and s["days"] <= 30):
-            self.nav[4].set_badge(f"{s['days']} дн.", tone=WARN)
+            self.nav[3].set_badge(f"{s['days']} дн.", tone=WARN)
         else:
-            self.nav[4].set_badge("")
+            self.nav[3].set_badge("")
 
     def _build_license(self, note="", note_tone=None):
         self._clear(self.lic_box)
-        page = self.pages[4]
+        page = self.pages[3]
         s = self.lic
         tone = OK if s["kind"] == "license" else (WARN if s["ok"] else BAD)
         bg = T[tone + "_bg"]
@@ -3297,6 +3364,12 @@ class App:
                                     ("Код этого компьютера", machine_code()))):
             _, _, val = tile(tf, i, a, b, line=T[tone + "_line"])
             page.wrap.append((val, px(60), 4))
+        uf = tk.Frame(c.body, bg=bg)
+        uf.pack(fill="x", pady=(px(16), 0))
+        RoundButton(uf, "Проверить обновление", self._check_update_now, kind="ghost").pack(side="left")
+        self.upd_note = tk.Label(uf, text="", fg=T["muted"], bg=bg, font=(FONT, 10), justify="left", anchor="w")
+        self.upd_note.pack(side="left", padx=(px(12), 0))
+        page.wrap.append((self.upd_note, px(300)))
 
         k = Card(self.lic_box, padx=26, pady=20)
         k.pack(fill="x", pady=(px(16), 0))
@@ -3330,7 +3403,23 @@ class App:
 
     def _lic_say(self, text, tone=None):
         self.lic_note.configure(text=text, fg=T[tone + "_text"] if tone else T["muted"], font=(FONT, 10, "bold"))
-        self.pages[4].refresh()
+        self.pages[3].refresh()
+
+    def _check_update_now(self):
+        if hasattr(self, "upd_note") and self.upd_note.winfo_exists():
+            self.upd_note.configure(text="Проверяю…", fg=T["muted"])
+
+        def job():
+            msg, info = check_update_detail()
+            self.q.put(("call", lambda: self._upd_said(msg, info)))
+        threading.Thread(target=job, daemon=True).start()
+
+    def _upd_said(self, msg, info):
+        if info:
+            self._offer_update(info)   # кнопка «Обновить до …» в боковой панели
+        if hasattr(self, "upd_note") and self.upd_note.winfo_exists():
+            text, tone = msg
+            self.upd_note.configure(text=text, fg=T[tone + "_text"] if tone in (OK, WARN, BAD) else T["muted"])
 
     def license_copy(self):
         self.root.clipboard_clear()
@@ -3362,7 +3451,7 @@ class App:
     # ---------- отчёт ----------
     def save(self):
         self._build_rest()
-        if not self.report and not any(v.get() for _, v, _ in self.manual):
+        if not self.report:
             messagebox.showinfo("Отчёт", "Сначала выполните проверку.")
             return
         name = f"proverka_{datetime.now():%Y-%m-%d_%H-%M}.txt"
@@ -3376,7 +3465,7 @@ class App:
             return
         self.status.configure(text="Отчёт сохранён")
         if self.entry:   # в журнал — результаты ручных тестов, в папку reports — тот же отчёт
-            self.entry["manual_bad"] = [n for n, v, _ in self.manual if v.get() == "bad"]
+            self.entry["manual_bad"] = []
             rows = journal_load()
             for i in range(len(rows) - 1, -1, -1):
                 if rows[i].get("t") == self.entry["t"]:
@@ -3922,16 +4011,15 @@ td.ok{color:var(--ok-text)} td.warn{color:var(--warn-text)} td.bad{color:var(--b
     <nav class="nav" id="nav"></nav>
     <div class="side-fill"></div>
     <div id="upd"></div>
-    <div class="keys"><kbd>F5</kbd><span>проверить телефон</span><kbd>Ctrl + S</kbd><span>сохранить отчёт</span><kbd>Ctrl + 1…5</kbd><span>разделы</span></div>
+    <div class="keys"><kbd>F5</kbd><span>проверить телефон</span><kbd>Ctrl + S</kbd><span>сохранить отчёт</span><kbd>Ctrl + 1…4</kbd><span>разделы</span></div>
     <div class="foot"><i class="dot" id="dot"></i><span class="st" id="status">Готов к проверке</span><span class="ver" id="ver"></span></div>
   </aside>
   <main class="main">
     <header class="head"><h1 id="title"></h1><p id="sub"></p></header>
     <section class="page" id="p0"><div class="col" id="auto"></div></section>
-    <section class="page" id="p1"><div class="col" id="manual"></div></section>
-    <section class="page" id="p2"><div class="col" id="rfs"></div></section>
-    <section class="page" id="p3"><div class="col" id="journal"></div></section>
-    <section class="page" id="p4"><div class="col" id="license"></div></section>
+    <section class="page" id="p1"><div class="col" id="rfs"></div></section>
+    <section class="page" id="p2"><div class="col" id="journal"></div></section>
+    <section class="page" id="p3"><div class="col" id="settings"></div></section>
   </main>
 </div>
 <script>
@@ -3954,11 +4042,10 @@ function h(tag, props, ...kids) {
 const GLYPH = {ok: "✓", warn: "!", bad: "✕", info: "i", unk: "?"};
 const ICONS = [
   '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.2l2.6 2.6 4.8-5.4"/>',
-  '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>',
   '<path d="M9.5 4l-2 16M16.5 4l-2 16M4.5 9h16M3.5 15h16"/>',
   '<rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/>',
-  '<circle cx="8.5" cy="14.5" r="4"/><path d="M11.5 11.5l8-8M16 7l2.5 2.5"/>'];
-let api, D, booted = false, S = null, cur = 0, vrev = -1, marks = [], jsel = -1, jtimer = 0, busyTimer = 0;
+  '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.3"/><circle cx="8" cy="17" r="2.3"/>'];
+let api, D, booted = false, S = null, cur = 0, vrev = -1, jsel = -1, jtimer = 0, busyTimer = 0, setSig = "", updMsg = "", updTone = "";
 
 /* ---------- мелочи ---------- */
 function toast(msg, tone) {
@@ -3994,9 +4081,9 @@ function selectTab(k) {
   cur = k;
   document.querySelectorAll(".page").forEach((p, i) => p.classList.toggle("on", i === k));
   document.querySelectorAll("#nav button").forEach((b, i) => { b.classList.toggle("on", i === k); b.setAttribute("aria-current", i === k ? "page" : "false"); });
-  $("title").textContent = k === 2 ? "Проверка IMEI в базе РФС" : D.pages[k][0];
+  $("title").textContent = k === 1 ? "Проверка IMEI в базе РФС" : D.pages[k][0];
   $("sub").textContent = D.pages[k][1];
-  if (k === 3) loadJournal();
+  if (k === 2) loadJournal();
 }
 function buildNav() {
   $("nav").replaceChildren(...D.pages.map((p, i) => {
@@ -4052,7 +4139,7 @@ function tickClock() {
 function viewProblem(v) {
   const fixBtn = v.fix ? h("button", {class: "btn btn-primary", disabled: S.busy, onclick: async () => { await api.fix(); pull(); }},
     v.fix === "apple" ? "Установить службу Apple" : "Установить драйвер Samsung") : null;
-  const keyBtn = v.need_key ? h("button", {class: "btn btn-primary", onclick: () => selectTab(4)}, "Ввести ключ →") : null;
+  const keyBtn = v.need_key ? h("button", {class: "btn btn-primary", onclick: () => selectTab(3)}, "Ввести ключ →") : null;
   const txt = v.note || (v.need_key ? "Ключ вводится один раз на этом компьютере." : v.fix ? "Займёт 1–2 минуты, потом проверка начнётся сама."
     : "Исправьте и повторите проверку — кнопка справа или F5.");
   return [h("div", {class: "card warn"},
@@ -4072,7 +4159,7 @@ function viewResult(v) {
       mk(t[1]), h("small", {text: t[0]}), h("b", {text: t[2]})))) : null,
     h("div", {class: "hr"}),
     h("div", {class: "bar"}, h("b", {class: "grow sel", text: v.info || "Данные устройства — ниже"}),
-      v.has_imei ? h("button", {class: "btn btn-ghost", onclick: () => selectTab(2)}, "Проверить IMEI в РФС →") : null)));
+      v.has_imei ? h("button", {class: "btn btn-ghost", onclick: () => selectTab(1)}, "Проверить IMEI в РФС →") : null)));
   if (v.act) out.push(h("div", {class: "card accent"},
     h("h3", {text: "iPhone не активирован (экран «Привет»)"}),
     h("p", {style: "margin:6px 0 14px", text: "Программа может активировать его по кабелю через сервер Apple — так же, как iTunes. Интернет берётся с компьютера, Wi‑Fi на телефоне не нужен. Если телефон привязан к чужому Apple ID, Apple откажет, и программа покажет блокировку активации."}),
@@ -4112,72 +4199,6 @@ function renderAuto() {
   clearInterval(busyTimer);
   if (v.kind === "busy") { tickClock(); busyTimer = setInterval(tickClock, 500); }
   if (v.kind === "result") { $("i1").value = S.imeis[0]; $("i2").value = S.imeis[1]; imeiHint(1); imeiHint(2); }
-}
-
-/* ---------- ручные тесты ---------- */
-function buildManual() {
-  marks = D.tests.map(() => "");
-  const head = h("div", {class: "card"},
-    h("div", {class: "bar"}, h("div", {class: "grow"}, h("div", {class: "big", id: "mcount"}), h("div", {class: "note", id: "mtext", style: "margin-top:6px"})),
-      h("button", {class: "btn btn-ghost", onclick: nextTodo}, "К неотмеченному"),
-      h("button", {class: "btn btn-ghost", onclick: async () => {
-        if (marks.some(m => m) && await dialog("Сбросить отметки", "Все отметки ручных тестов будут сняты.", "Сбросить")) { marks = marks.map(() => ""); paintManual(); api.marks(marks); }
-      }}, "Сбросить отметки")),
-    h("div", {class: "prog"}, h("i", {id: "mbar"})));
-  const cards = [];
-  let n = 0;
-  const groups = D.groups.slice(), total = groups.reduce((a, g) => a + g[1], 0);
-  if (total < D.tests.length) groups.push(["Прочее", D.tests.length - total]);
-  for (const [name, cnt] of groups) {
-    const rows = [];
-    for (let j = 0; j < cnt && n < D.tests.length; j++, n++) {
-      const i = n, [title, how] = D.tests[i];
-      const seg = h("div", {class: "seg", role: "radiogroup", "aria-label": title},
-        [["ok", "Работает"], ["bad", "Брак"], ["na", "Нет"]].map(([val, lbl]) => h("button", {class: val, role: "radio", "data-v": val,
-          onclick: () => { marks[i] = marks[i] === val ? "" : val; paintManual(); api.marks(marks); },
-          onkeydown: e => {
-            if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-            const b = e.key === "ArrowRight" ? e.target.nextElementSibling : e.target.previousElementSibling;
-            if (b) { b.focus(); b.click(); }
-          }}, lbl)));
-      rows.push(h("div", {class: "trow", id: "t" + i}, h("span", {class: "mk todo", id: "tm" + i}), h("div", null, h("b", {text: title}), h("small", {text: how})), seg));
-    }
-    cards.push(h("div", {class: "card grp"}, h("div", {class: "grp-h"}, h("h3", {text: name}), h("span", {class: "grow"}), h("span", {class: "pill info", id: "g" + cards.length})), rows));
-  }
-  $("manual").replaceChildren(head, ...cards);
-  paintManual();
-}
-function paintManual() {
-  let done = 0;
-  const bad = [];
-  marks.forEach((m, i) => {
-    if (m) done++;
-    if (m === "bad") bad.push(D.tests[i][0]);
-    const row = $("t" + i), dot = $("tm" + i);
-    row.classList.toggle("bad", m === "bad");
-    dot.className = "mk " + (m === "ok" ? "ok" : m === "bad" ? "bad" : m === "na" ? "info" : "todo");
-    dot.textContent = m === "ok" ? "✓" : m === "bad" ? "✕" : m === "na" ? "—" : "";
-    row.querySelectorAll(".seg button").forEach(b => { const on = b.dataset.v === m; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); b.tabIndex = on || (!m && b.dataset.v === "ok") ? 0 : -1; });
-  });
-  $("mcount").textContent = done + " из " + marks.length;
-  $("mtext").textContent = bad.length ? "Брак: " + bad.join(", ") : done === marks.length ? "Все пункты отмечены. Сохраните отчёт — Ctrl+S." : "Отметьте каждый пункт после проверки руками.";
-  $("mtext").className = "note" + (bad.length ? " bad" : done === marks.length ? " ok" : "");
-  $("mbar").style.width = (100 * done / marks.length) + "%";
-  $("mbar").style.background = bad.length ? "var(--bad)" : done === marks.length ? "var(--ok)" : "var(--accent)";
-  document.querySelectorAll("#manual .card.grp").forEach((c, gi) => {
-    const rows = [...c.querySelectorAll(".trow")].map(r => marks[+r.id.slice(1)]);
-    const p = $("g" + gi), b = rows.filter(m => m === "bad").length, d = rows.filter(m => m).length;
-    p.className = "pill " + (b ? "bad" : d === rows.length ? "ok" : "info");
-    p.textContent = b ? "брак: " + b : d + " из " + rows.length;
-  });
-  setBadge(1, bad.length ? [String(bad.length), "bad"] : done === marks.length ? ["✓", "ok"] : done ? [done + "/" + marks.length, "info"] : null);
-}
-function nextTodo() {
-  const i = marks.findIndex(m => !m);
-  if (i < 0) return toast("Все пункты отмечены.", "ok");
-  const row = $("t" + i);
-  row.scrollIntoView({block: "center", behavior: "smooth"});
-  row.querySelector(".seg button").focus({preventScroll: true});
 }
 
 /* ---------- РФС ---------- */
@@ -4255,51 +4276,73 @@ function jKey(e) {
 }
 async function jOpen(i) { const [m, t] = await api.journal_open(i == null ? jsel : i); jNote(m, t); }
 
-/* ---------- лицензия ---------- */
-function renderLicense(msg, tone) {
+function renderSettings(msg, tone) {
   const s = S.lic, t = s.kind === "license" ? "ok" : s.ok ? "warn" : "bad", keep = $("lkey") ? $("lkey").value : "";
-  $("license").replaceChildren(h("div", {class: "card " + t},
+  const un = updMsg || (S.upd ? "Доступна новая версия " + S.upd.ver + "." : "Программа проверяет обновления сама при запуске.");
+  const ut = updMsg ? updTone : (S.upd ? "warn" : "");
+  updMsg = ""; updTone = "";
+  const prog = h("div", {class: "card"}, h("h3", {text: "О программе"}),
+    h("div", {class: "tiles", style: "margin:14px 0 2px"}, [["Программа", "PhoneCheck"], ["Версия", D.version], ["Код этого компьютера", D.machine]].map(([a, b]) => h("div", {class: "tile"}, h("small", {text: a}), h("b", {class: "sel", text: b})))),
+    h("div", {class: "hr"}),
+    h("div", {class: "bar"}, h("div", {class: "note grow " + ut, id: "unote", text: un}),
+      S.upd ? h("button", {class: "btn btn-primary updbtn", title: S.upd.notes || "", onclick: doUpdate}, "Обновить до " + S.upd.ver) : null,
+      h("button", {class: "btn btn-ghost", id: "ucheck", onclick: checkUpdate}, "Проверить обновление")));
+  const lic = h("div", {class: "card " + t},
     h("div", {class: "hero"}, h("div", {class: "ico " + t, text: GLYPH[t]}), h("div", null, h("h2", {text: s.title}), h("p", {text: s.text}))),
-    h("div", {class: "tiles", style: "margin-top:18px"}, [["Версия программы", D.version], ["Лицензия выдана", s.name || "пробный период"],
-      ["Действует до", s.until], ["Код этого компьютера", D.machine]].map(([a, b]) => h("div", {class: "tile " + t}, h("small", {text: a}), h("b", {class: "sel", text: b}))))),
-    h("div", {class: "card"}, h("h3", {text: "Лицензионный ключ"}),
-      h("p", {class: "note", style: "margin:6px 0 14px", text: "Ключ выдаётся на этот компьютер. Сообщите продавцу код компьютера, получите ключ, вставьте его сюда и нажмите «Активировать»." + (D.seller ? " Продавец: " + D.seller + "." : "")}),
-      h("input", {class: "inp mono", id: "lkey", placeholder: "PC1-…", spellcheck: "false", value: keep, onkeydown: e => { if (e.key === "Enter") lAct(); }}),
-      h("div", {class: "hr"}),
-      h("div", {class: "bar"}, h("div", {class: "note grow " + (tone || ""), id: "lnote", text: msg || ""}),
-        h("button", {class: "btn btn-ghost", onclick: async () => { const [m, t2] = await api.license_copy(); lSay(m, t2); }}, "Скопировать код"),
-        h("button", {class: "btn btn-ghost", onclick: async () => { const k = await api.license_paste(); if (k) { $("lkey").value = k; lSay("Ключ вставлен. Нажмите «Активировать»."); } else lSay("В буфере обмена нет текста. Сначала скопируйте ключ.", "warn"); }}, "Вставить из буфера"),
-        h("button", {class: "btn btn-primary", onclick: lAct}, "Активировать"))));
+    h("div", {class: "tiles", style: "margin-top:18px"}, [["Лицензия выдана", s.name || "пробный период"], ["Действует до", s.until]].map(([a, b]) => h("div", {class: "tile " + t}, h("small", {text: a}), h("b", {class: "sel", text: b})))));
+  const key = h("div", {class: "card"}, h("h3", {text: "Лицензионный ключ"}),
+    h("p", {class: "note", style: "margin:6px 0 14px", text: "Ключ выдаётся на этот компьютер. Сообщите продавцу код компьютера, получите ключ, вставьте его сюда и нажмите «Активировать»." + (D.seller ? " Продавец: " + D.seller + "." : "")}),
+    h("input", {class: "inp mono", id: "lkey", placeholder: "PC1-…", spellcheck: "false", value: keep, onkeydown: e => { if (e.key === "Enter") lAct(); }}),
+    h("div", {class: "hr"}),
+    h("div", {class: "bar"}, h("div", {class: "note grow " + (tone || ""), id: "lnote", text: msg || ""}),
+      h("button", {class: "btn btn-ghost", onclick: async () => { const [m, t2] = await api.license_copy(); lSay(m, t2); }}, "Скопировать код"),
+      h("button", {class: "btn btn-ghost", onclick: async () => { const k = await api.license_paste(); if (k) { $("lkey").value = k; lSay("Ключ вставлен. Нажмите «Активировать»."); } else lSay("В буфере обмена нет текста. Сначала скопируйте ключ.", "warn"); }}, "Вставить из буфера"),
+      h("button", {class: "btn btn-primary", onclick: lAct}, "Активировать")));
+  $("settings").replaceChildren(prog, lic, key);
 }
 function lSay(m, t) { $("lnote").textContent = m; $("lnote").className = "note grow " + (t || ""); }
 async function lAct() {
   const [m, t] = await api.license_activate($("lkey").value);
-  if (t === "ok") { $("lkey").value = ""; S = await api.poll(-1); render(); renderLicense(m, t); } else lSay(m, t);
+  if (t === "ok") { $("lkey").value = ""; S = await api.poll(-1) || S; setSig = JSON.stringify([S.lic, S.upd]); renderSettings(m, t); render(); } else lSay(m, t);
 }
 
 /* ---------- общее состояние ---------- */
-let licKey = "";
 function render() {
   $("status").textContent = S.status; $("status").title = S.status;
   $("dot").className = "dot " + S.dot;
   const go = $("go");
   go.disabled = S.busy; go.lastElementChild.textContent = S.busy ? "Проверяю…" : "Проверить телефон";
-  setBadge(0, S.badge); setBadge(4, S.lic_badge);
+  setBadge(0, S.badge); setBadge(3, S.lic_badge);
   if (S.vrev !== vrev) { vrev = S.vrev; renderAuto(); }
   else if (S.view.kind === "busy" && $("step")) $("step").textContent = S.status;
-  const lk = JSON.stringify(S.lic);
-  if (lk !== licKey) { licKey = lk; renderLicense(); }
-  const u = $("upd");
-  if (S.upd && !u.firstChild) u.append(h("button", {class: "btn btn-primary", style: "width:100%", id: "ubtn", title: S.upd.notes || "", onclick: doUpdate}, "Обновить до " + S.upd.ver));
+  const sig = JSON.stringify([S.lic, S.upd]);
+  if (sig !== setSig) {
+    setSig = sig;
+    renderSettings();
+    const u = $("upd");
+    u.replaceChildren();
+    if (S.upd) u.append(h("button", {class: "btn btn-primary updbtn", style: "width:100%", title: S.upd.notes || "", onclick: doUpdate}, "Обновить до " + S.upd.ver));
+  }
 }
 async function doUpdate() {
-  const b = $("ubtn");
   if (S.busy) return toast("Дождитесь конца проверки.", "warn");
-  b.disabled = true; b.textContent = "Скачиваю обновление…";
+  const btns = [...document.querySelectorAll(".updbtn")];
+  btns.forEach(b => { b.disabled = true; b.textContent = "Скачиваю обновление…"; });
   const [err, tone] = await api.update();
-  if (tone !== "ok") { b.disabled = false; b.textContent = "Обновить до " + S.upd.ver; return dialog("Обновление", err, "Понятно", false, null); }
+  if (tone !== "ok") { btns.forEach(b => { b.disabled = false; b.textContent = "Обновить до " + S.upd.ver; }); return dialog("Обновление", err, "Понятно", false, null); }
   await dialog("Обновление", "Установлена версия " + S.upd.ver + ". Программа перезапустится." + (S.upd.notes ? "\n\nЧто нового: " + S.upd.notes : ""), "Перезапустить", false, null);
   api.restart();
+}
+async function checkUpdate() {
+  const b = $("ucheck");
+  if (!b || b.disabled) return;
+  b.disabled = true; b.textContent = "Проверяю…";
+  const [msg, tone] = await api.check_update();
+  updMsg = msg; updTone = tone;
+  S = await api.poll(-1) || S;
+  setSig = JSON.stringify([S.lic, S.upd]);
+  renderSettings();
+  render();
 }
 async function pull() {
   try { const s = await api.poll(S ? S.rev : -1); if (s) { S = s; render(); } } catch (e) {}
@@ -4314,7 +4357,7 @@ document.addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   if (e.key === "F5" || (e.ctrlKey && k === "r")) { e.preventDefault(); if (e.key === "F5") start(); }
   else if (e.ctrlKey && (k === "s" || k === "ы")) { e.preventDefault(); save(); }
-  else if (e.ctrlKey && e.key >= "1" && e.key <= "5") { e.preventDefault(); selectTab(+e.key - 1); }
+  else if (e.ctrlKey && e.key >= "1" && e.key <= "4") { e.preventDefault(); selectTab(+e.key - 1); }
   else if (e.ctrlKey && (k === "p" || k === "f" || k === "g" || k === "u")) e.preventDefault();
 });
 document.addEventListener("contextmenu", e => { if (!e.target.closest("input,.sel")) e.preventDefault(); });
@@ -4326,7 +4369,7 @@ async function boot() {
   S = D.state;
   $("ver").textContent = "v" + D.version;
   $("go").onclick = start; $("save").onclick = save;
-  buildNav(); buildManual(); buildRfs(); buildJournal();
+  buildNav(); buildRfs(); buildJournal();
   render(); selectTab(0); loop();
 }
 if (window.pywebview && window.pywebview.api && window.pywebview.api.init) boot();
@@ -4407,7 +4450,6 @@ class WebApp:
         self._report = []
         self._entry = None
         self._verdict = ""
-        self._marks = [""] * len(MANUAL_TESTS)
         self._lic = license_state()
         self._upd = None
         self._shown = []
@@ -4494,16 +4536,11 @@ class WebApp:
     def init(self):
         self._ready = True
         return {"version": VERSION, "machine": machine_code(), "seller": SELLER, "unk": UNK, "howto": HOWTO,
-                "checks": CHECKS, "tests": MANUAL_TESTS, "groups": MANUAL_GROUPS, "rfs_steps": RFS_STEPS,
+                "checks": CHECKS, "rfs_steps": RFS_STEPS,
                 "pages": [[p[1], p[2]] for p in PAGES], "state": self._state()}
 
     def poll(self, rev):
         return None if rev == self._rev else self._state()
-
-    def marks(self, marks):
-        if isinstance(marks, list) and len(marks) == len(MANUAL_TESTS):
-            self._marks = [m if m in ("ok", "bad", "na") else "" for m in marks]
-        return True
 
     def start(self):
         with self._lock:
@@ -4648,20 +4685,11 @@ class WebApp:
                   imeis=[found[0] if found else "", found[1] if len(found) > 1 else ""])
 
     # ---------- журнал и отчёт ----------
-    def _manual_report(self):
-        names = {"ok": "✔ Работает", "bad": "✖ БРАК", "na": "— нет/не проверялось", "": "не отмечено"}
-        lines = ["", "=== Ручные тесты ==="]
-        lines += [f"{names[m]:<22} {t[0]}" for t, m in zip(MANUAL_TESTS, self._marks)]
-        bad = [t[0] for t, m in zip(MANUAL_TESTS, self._marks) if m == "bad"]
-        if bad:
-            lines.append("НЕИСПРАВНО: " + ", ".join(bad))
-        return lines
-
     def _report_lines(self):
         head = [f"Проверка телефона — {datetime.now():%d.%m.%Y %H:%M}",
                 f"Итог автопроверки: {self._verdict or 'не выполнялась'}",
                 f"IMEI: {self._imeis[0]} {self._imeis[1]}".strip(), ""]
-        return head + self._report + self._manual_report()
+        return head + self._report
 
     def _write_report(self):
         f = App._report_file(self._entry) if self._entry else None
@@ -4772,7 +4800,7 @@ class WebApp:
             return [f"Не удалось записать файл: {err}", BAD]
 
     def save_report(self):
-        if not self._report and not any(self._marks):
+        if not self._report:
             return ["Сначала выполните проверку.", WARN]
         path = self._save_dialog(f"proverka_{datetime.now():%Y-%m-%d_%H-%M}.txt", ("Текстовый файл (*.txt)",))
         if not path:
@@ -4781,15 +4809,6 @@ class WebApp:
             Path(path).write_text("\n".join(self._report_lines()), encoding="utf-8")
         except OSError as e:
             return [f"Не удалось сохранить отчёт: {e}. Выберите другую папку.", BAD]
-        if self._entry:   # в журнал — результаты ручных тестов, в папку reports — тот же отчёт
-            self._entry["manual_bad"] = [t[0] for t, m in zip(MANUAL_TESTS, self._marks) if m == "bad"]
-            rows = journal_load()
-            for i in range(len(rows) - 1, -1, -1):
-                if rows[i].get("t") == self._entry["t"]:
-                    rows[i] = self._entry
-                    journal_save(rows)
-                    break
-            self._write_report()
         self._set(status="Отчёт сохранён")
         return ["Отчёт сохранён.", OK]
 
@@ -4827,6 +4846,15 @@ class WebApp:
                 self._set(view={"kind": "idle"}, dot=INFO)
             self._rev += 1
         return ["Ключ принят. Программа активирована.", OK]
+
+    def check_update(self):
+        """Ручная проверка обновления прямо сейчас. [сообщение, тон]."""
+        msg, info = check_update_detail()
+        if info:
+            with self._lock:
+                self._upd = {"ver": info[0], "sha": info[1], "notes": info[2]}
+                self._rev += 1
+        return msg
 
     def update(self):
         if self._busy or not self._upd:
@@ -4997,6 +5025,14 @@ if __name__ == "__main__":
         sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "--dump":
         dump_report(sys.argv[2])
+        sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "--setup":
+        # «phone_check.py --setup» — поставить всё нужное для проверки (ADB, служба Apple, драйвер Samsung).
+        # START_Windows.bat вызывает это при первой установке, чтобы сотруднику не пришлось ничего качать.
+        try:
+            setup_components()
+        except Exception as e:
+            print("Подготовка компонентов прервана:", e)
         sys.exit(0)
     # Новое окно — веб-страница в pywebview. «--tk» или отсутствие WebView2 / pywebview — прежнее окно tkinter.
     if "--tk" not in sys.argv and web_available():

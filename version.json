@@ -1,6 +1,6 @@
 {
- "version": "2026.12.15",
- "sha256": "12b2b87c7ce67dcaf15c1ee18a45d48d9bade7859e457495d4f3d991403db504",
- "notes": "Новое окно: быстрее переключение разделов и прокрутка, обновлённый дизайн",
- "sig": "t2CE7xvu+LzFsgZsogi3BfOYVR99ZLPDNOHlqnldwnxdljCQZU6QLZ2YMY6Z/lJ370gxmF9ktGc4DaxRCDxWDQ=="
+ "version": "2026.12.16",
+ "sha256": "4a90cefe6f78cb49a92f7cd9353ce461002d7bb398121e0d3f3f6d1b3aad4baf",
+ "notes": "Убран раздел «Ручные тесты». Новый раздел «Настройки» с кнопкой «Проверить обновление». При первой установке программа сама ставит нужные компоненты (ADB, служба Apple, драйвер Samsung) — ничего качать вручную не нужно.",
+ "sig": "EWtblVT22437ajA4NHZ5aTCUc7/O/JWeRKu7BsVoDYCUd6+OJ3KHVh28xPyc3euh+S+SCwZhLjBdMo1WTzzmDg=="
 }
