@@ -63,7 +63,7 @@ IPHONE_STEP_TIMEOUT = 25
 IPHONE_TOTAL_TIMEOUT = 180
 ANDROID_TOTAL_TIMEOUT = 240
 LOG_FILE = Path(__file__).resolve().with_name("phonecheck_log.txt")
-VERSION = "2026.12.16"
+VERSION = "2026.12.17"
 # Папка с обновлениями в интернете (в ней version.json и phone_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/"
 
@@ -4007,6 +4007,8 @@ td.ok{color:var(--ok-text)} td.warn{color:var(--warn-text)} td.bad{color:var(--b
     </div>
     <button class="btn btn-primary btn-big" id="go"><svg width="12" height="12" viewBox="0 0 12 12" fill="#fff"><path d="M2.5 1.2v9.6L10.5 6z"/></svg><span>Проверить телефон</span></button>
     <button class="btn btn-side" id="save">Сохранить отчёт</button>
+    <button class="btn btn-side" id="sact">Активировать iPhone</button>
+    <button class="btn btn-side" id="sreset">Сбросить телефон…</button>
     <h6>Разделы</h6>
     <nav class="nav" id="nav"></nav>
     <div class="side-fill"></div>
@@ -4160,7 +4162,7 @@ function viewResult(v) {
     h("div", {class: "hr"}),
     h("div", {class: "bar"}, h("b", {class: "grow sel", text: v.info || "Данные устройства — ниже"}),
       v.has_imei ? h("button", {class: "btn btn-ghost", onclick: () => selectTab(1)}, "Проверить IMEI в РФС →") : null)));
-  if (v.act) out.push(h("div", {class: "card accent"},
+  if (v.act) out.push(h("div", {class: "card accent", id: "actcard"},
     h("h3", {text: "iPhone не активирован (экран «Привет»)"}),
     h("p", {style: "margin:6px 0 14px", text: "Программа может активировать его по кабелю через сервер Apple — так же, как iTunes. Интернет берётся с компьютера, Wi‑Fi на телефоне не нужен. Если телефон привязан к чужому Apple ID, Apple откажет, и программа покажет блокировку активации."}),
     h("div", {class: "bar"}, h("button", {class: "btn btn-primary", disabled: S.busy, onclick: async () => { await api.activate(); pull(); }}, "Активировать iPhone"),
@@ -4173,7 +4175,7 @@ function viewResult(v) {
       unk ? h("div", {class: "v warn"}, "Не удалось узнать", h("small", {class: "sel", text: "Как проверить: " + val}))
           : h("div", {class: "v sel " + (st === "bad" || st === "warn" ? st : ""), text: val})))));
   const r = v.reset;
-  out.push(h("div", {class: "card" + (r.tone ? " " + r.tone : "")},
+  out.push(h("div", {class: "card" + (r.tone ? " " + r.tone : ""), id: "resetcard"},
     h("h3", {text: "Полный сброс телефона"}),
     h("p", {class: "note", style: "margin:6px 0 14px", text: "Стирает с телефона все данные и настройки — вернуть их нельзя. Делайте только после того, как владелец вышел из iCloud / удалил аккаунт Google: блокировку аккаунта сброс не снимает. iPhone стирается по кабелю; на Android программа открывает экран сброса, подтвердить нужно на самом телефоне."}),
     h("div", {class: "bar"}, r.devs.map(d => h("button", {class: "btn btn-ghost", disabled: S.busy, onclick: () => askReset(d)},
@@ -4181,6 +4183,23 @@ function viewResult(v) {
   if (v.notes.length) out.push(h("div", {class: "card"}, h("h3", {text: "Примечания", style: "margin-bottom:8px"}),
     v.notes.map(n => h("p", {class: "note sel", style: "margin:4px 0", text: n}))));
   return out;
+}
+const NEED_CHECK = "Сначала подключите телефон кабелем и нажмите «Проверить телефон» — кнопка работает с проверенным телефоном.";
+function sideReset() {
+  if (S.busy) return toast("Дождитесь конца проверки.", "warn");
+  if (S.view.kind !== "result") return dialog("Сброс телефона", NEED_CHECK, "Понятно", false, null);
+  selectTab(0);
+  const devs = S.view.reset.devs;
+  if (devs.length === 1) return askReset(devs[0]);
+  if ($("resetcard")) $("resetcard").scrollIntoView({block: "center"});
+}
+async function sideAct() {
+  if (S.busy) return toast("Дождитесь конца проверки.", "warn");
+  if (S.view.kind !== "result") return dialog("Активация iPhone", NEED_CHECK, "Понятно", false, null);
+  if (!S.view.act) return dialog("Активация iPhone", "Активация нужна только iPhone, который после сброса стоит на экране «Привет». Проверенный телефон уже активирован или это не iPhone.\n\nЕсли iPhone просит чужой Apple ID — это блокировка активации: программа её не снимает, выйти из iCloud должен владелец.", "Понятно", false, null);
+  selectTab(0);
+  if ($("actcard")) $("actcard").scrollIntoView({block: "center"});
+  await api.activate(); pull();
 }
 async function askReset(dev) {
   const q = dev === "iPhone"
@@ -4368,7 +4387,7 @@ async function boot() {
   D = await api.init();
   S = D.state;
   $("ver").textContent = "v" + D.version;
-  $("go").onclick = start; $("save").onclick = save;
+  $("go").onclick = start; $("save").onclick = save; $("sact").onclick = sideAct; $("sreset").onclick = sideReset;
   buildNav(); buildRfs(); buildJournal();
   render(); selectTab(0); loop();
 }

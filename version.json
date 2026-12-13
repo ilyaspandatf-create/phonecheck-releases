@@ -1,6 +1,6 @@
 {
- "version": "2026.12.16",
- "sha256": "4a90cefe6f78cb49a92f7cd9353ce461002d7bb398121e0d3f3f6d1b3aad4baf",
- "notes": "Убран раздел «Ручные тесты». Новый раздел «Настройки» с кнопкой «Проверить обновление». При первой установке программа сама ставит нужные компоненты (ADB, служба Apple, драйвер Samsung) — ничего качать вручную не нужно.",
- "sig": "EWtblVT22437ajA4NHZ5aTCUc7/O/JWeRKu7BsVoDYCUd6+OJ3KHVh28xPyc3euh+S+SCwZhLjBdMo1WTzzmDg=="
+ "version": "2026.12.17",
+ "sha256": "9d132107d8bfe38fc2a8e267205b4b2b21aa53a5f6d732b9f896d6521107739f",
+ "notes": "Кнопки «Активировать iPhone» и «Сбросить телефон» теперь всегда в боковой панели.",
+ "sig": "LZbXUHkFIz2HhhXg7gCsQkQg4ui2VITceXdnVzMQzt8ZqQlyUQPwdx/k0E+GM2FYperIiLOLG55v0plJPQ83BQ=="
 }
