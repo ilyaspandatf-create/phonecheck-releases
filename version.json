@@ -1,5 +1,6 @@
 {
- "version": "2026.12.12",
- "sha256": "87a3fc40e9d3d32ec76e11bb140c0440b882b558b7af0fb4fad52fbde9eeec02",
- "notes": "Активация iPhone после сброса, полный сброс, ручные тесты только по железу"
+ "version": "2026.12.14",
+ "sha256": "eba8dfb90992f1ab14975e56334cf495a0bfc3003e7e632a5b5802af73b3b066",
+ "notes": "Лицензия, журнал проверок, подпись обновлений",
+ "sig": "KctZIHjiccvgNjjEK7cTG1jMpsQHq6t+2JecuHItYSLWaguYcfpRPTiY0vWlwppwZ/E4wRpE/fFDSSwO52HxDA=="
 }

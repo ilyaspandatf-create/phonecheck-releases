@@ -6,6 +6,8 @@ Android/Samsung: через ADB (нужна включённая «Отладк�
 Работает на Windows и macOS.
 """
 import asyncio
+import base64
+import csv
 import hashlib
 import json
 import os
@@ -19,7 +21,7 @@ import threading
 import time
 import urllib.request
 import zipfile
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import tkinter as tk
@@ -61,7 +63,7 @@ IPHONE_STEP_TIMEOUT = 25
 IPHONE_TOTAL_TIMEOUT = 180
 ANDROID_TOTAL_TIMEOUT = 240
 LOG_FILE = Path(__file__).resolve().with_name("phonecheck_log.txt")
-VERSION = "2026.12.12"
+VERSION = "2026.12.14"
 # Папка с обновлениями в интернете (в ней version.json и phone_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/"
 
@@ -78,11 +80,24 @@ def check_update():
     try:
         with urllib.request.urlopen(UPDATE_URL + "version.json", timeout=8) as r:
             info = json.loads(r.read().decode("utf-8"))
-        if _ver(info["version"]) > _ver(VERSION):
+        if _ver(info["version"]) > _ver(VERSION) and _update_signed(info):
             return str(info["version"]), str(info["sha256"]).lower(), str(info.get("notes", ""))
     except Exception:
         pass
     return None
+
+
+def _update_signed(info):
+    """Обновление подписано ключом владельца (тем же, что лицензии): чужой файл программа не примет,
+    даже если кто-то получит доступ к странице обновлений."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        msg = f"{info['version']}|{str(info['sha256']).lower()}".encode("utf-8")
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(LICENSE_PUB)).verify(
+            base64.b64decode(str(info.get("sig", ""))), msg)
+        return True
+    except Exception:
+        return False
 
 
 def install_update(sha):
@@ -100,10 +115,20 @@ def install_update(sha):
     except Exception as e:
         return f"В файле обновления ошибка, оставлена текущая версия: {e}"
     me = Path(__file__).resolve()
+    tmp = me.with_name("phone_check_new.tmp")
     try:
-        shutil.copyfile(me, me.with_name("phone_check_prev.py"))
-        tmp = me.with_name("phone_check_new.tmp")
         tmp.write_bytes(data)
+        # пробный запуск новой версии: если она не открывает окно на этом компьютере — остаётся текущая
+        kw = {"creationflags": 0x08000000} if IS_WIN else {}
+        try:
+            code = subprocess.run([sys.executable, str(tmp), "--selftest"], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120, **kw).returncode
+        except (subprocess.TimeoutExpired, OSError):
+            code = -1
+        if code != 0:
+            tmp.unlink(missing_ok=True)
+            return "Новая версия не прошла пробный запуск на этом компьютере. Оставлена текущая версия."
+        shutil.copyfile(me, me.with_name("phone_check_prev.py"))
         os.replace(tmp, me)
     except OSError as e:
         return f"Не удалось записать обновление: {e}"
@@ -114,8 +139,238 @@ def make_version(notes=""):
     """«phone_check.py --make-version "что нового"» — пишет version.json для выкладки обновления."""
     me = Path(__file__).resolve()
     info = {"version": VERSION, "sha256": hashlib.sha256(me.read_bytes()).hexdigest(), "notes": notes}
+    priv = me.parent / "owner_tools" / "license_private.key"   # есть только на компьютере владельца
+    if priv.exists():
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(priv.read_text(encoding="ascii").strip()))
+        info["sig"] = base64.b64encode(key.sign(f"{VERSION}|{info['sha256']}".encode("utf-8"))).decode("ascii")
+    else:
+        print("ВНИМАНИЕ: нет owner_tools/license_private.key — обновление не подписано, программы его не примут.")
     me.with_name("version.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return info
+
+
+# ----------------------------------------------------------- лицензия ---
+# Ключ выпускает владелец программы (owner_tools/license_tool.py). Здесь только открытая часть:
+# ею можно проверить ключ, но нельзя выпустить новый. Проверка идёт без интернета.
+TRIAL_DAYS = 14
+LICENSE_PUB = "788318f3b30c967ef5adf8b4593518ba9693730e7eb35c1ca577545719da28ee"
+LICENSE_FILE = APP_DIR / "license.key"
+LICENSE_MARK = "Введите лицензионный ключ"
+SELLER = ""   # контакты продавца (телефон, WhatsApp) — строка на экране «Лицензия»; пусто — не показывается
+_MACHINE = []
+
+
+def _state_file():
+    """Где хранится дата первого запуска (пробный период) — в профиле пользователя, не рядом с программой."""
+    if IS_WIN and os.environ.get("APPDATA"):
+        d = Path(os.environ["APPDATA"]) / "PhoneCheck"
+    elif sys.platform == "darwin":
+        d = Path.home() / "Library" / "Application Support" / "PhoneCheck"
+    else:
+        d = Path.home() / ".phonecheck"
+    return d / "state.json"
+
+
+def machine_code():
+    """Код этого компьютера вида XXXXX-XXXXX: к нему привязывается лицензионный ключ."""
+    if _MACHINE:
+        return _MACHINE[0]
+    raw = ""
+    try:
+        if IS_WIN:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+                raw = str(winreg.QueryValueEx(k, "MachineGuid")[0])
+        elif sys.platform == "darwin":
+            out = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True, text=True,
+                                 timeout=10, stdin=subprocess.DEVNULL).stdout
+            m = re.search(r'"IOPlatformUUID" = "([^"]+)"', out)
+            raw = m.group(1) if m else ""
+    except Exception:
+        raw = ""
+    if not raw:
+        import uuid
+        raw = f"{uuid.getnode():x}"
+    h = hashlib.sha256(("phonecheck:" + raw).encode("utf-8")).hexdigest().upper()
+    _MACHINE.append(h[:5] + "-" + h[5:10])
+    return _MACHINE[0]
+
+
+def parse_license(text):
+    """Разобрать ключ и проверить подпись: ({"name", "until", "pcs"}, "") или (None, причина)."""
+    text = re.sub(r"\s+", "", text or "")
+    if not text.startswith("PC1-") or text.count(".") != 1:
+        return None, "Это не ключ PhoneCheck: он начинается с «PC1-»."
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except Exception:
+        return None, "Не удалось проверить ключ: не установлен компонент cryptography."
+    try:
+        body, sig = (base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)) for p in text[4:].split("."))
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(LICENSE_PUB)).verify(sig, body)
+        name, until, pcs = body.decode("utf-8").split("|")
+        if until:
+            date.fromisoformat(until)
+    except Exception:
+        return None, "Ключ неверный или скопирован не полностью."
+    return {"name": name, "until": until, "pcs": pcs}, ""
+
+
+def license_problem(lic, today):
+    """Почему подписанный ключ не подходит: текст или ''."""
+    if lic["pcs"] != "*" and machine_code() not in lic["pcs"].split(","):
+        return f"Ключ выдан для другого компьютера. Код этого компьютера — {machine_code()}."
+    if lic["until"] and date.fromisoformat(lic["until"]) < today:
+        return f"Срок лицензии истёк {date.fromisoformat(lic['until']):%d.%m.%Y}."
+    return ""
+
+
+def license_state(today=None):
+    """Можно ли проверять телефоны: {"ok", "kind" (license / trial), "title", "text", "days", "name", "until"}.
+    Без ключа программа работает TRIAL_DAYS дней с первого запуска."""
+    today = real = today or date.today()   # срок ключа — по настоящей дате, пробный период — с защитой от перевода часов
+    sf = _state_file()
+    try:
+        st = json.loads(sf.read_text(encoding="utf-8"))
+        st = st if isinstance(st, dict) else {}
+    except (OSError, ValueError):
+        st = {}
+    first, last = str(st.get("first", "")), str(st.get("last", ""))
+    try:
+        if date.fromisoformat(last) > today:   # часы перевели назад — считаем от последнего запуска
+            today = date.fromisoformat(last)
+    except ValueError:
+        pass
+    try:
+        if date.fromisoformat(first) > today:
+            first = ""
+    except ValueError:
+        first = ""
+    new = {"first": first or today.isoformat(), "last": today.isoformat()}
+    if new != st:
+        try:
+            sf.parent.mkdir(parents=True, exist_ok=True)
+            sf.write_text(json.dumps(new), encoding="utf-8")
+        except OSError:
+            pass
+    start = date.fromisoformat(new["first"])
+    left = max(0, TRIAL_DAYS - (today - start).days)
+    trial_until = date.fromordinal(start.toordinal() + TRIAL_DAYS - 1)
+    why = ""
+    try:
+        key = LICENSE_FILE.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        key = ""
+    if key:
+        lic, why = parse_license(key)
+        if lic:
+            why = license_problem(lic, real)
+            if not why:
+                until = date.fromisoformat(lic["until"]) if lic["until"] else None
+                days = (until - real).days if until else None
+                text = (f"Действует до {until:%d.%m.%Y}." if until else "Бессрочная лицензия.")
+                if days is not None and days <= 30:
+                    text += f" Осталось {days} {plural(days, 'день', 'дня', 'дней')} — продлите ключ у продавца."
+                return {"ok": True, "kind": "license", "title": "Лицензия активна", "text": text, "days": days,
+                        "name": lic["name"], "until": f"{until:%d.%m.%Y}" if until else "бессрочно"}
+    code = machine_code()
+    if left:
+        return {"ok": True, "kind": "trial", "days": left, "name": "", "until": f"{trial_until:%d.%m.%Y}",
+                "title": f"Пробный период: {left} {plural(left, 'день', 'дня', 'дней')}",
+                "text": (why + " " if why else "") + "Программа работает полностью. Чтобы она работала и дальше, "
+                        f"получите ключ у продавца: сообщите ему код этого компьютера — {code}."}
+    return {"ok": False, "kind": "trial", "days": 0, "name": "", "until": f"{trial_until:%d.%m.%Y}",
+            "title": "Срок лицензии истёк" if "истёк" in why else "Пробный период закончился",
+            "text": f"{LICENSE_MARK} в разделе «Лицензия». " + (why + " " if why else "") +
+                    f"Ключ выдаёт продавец программы: сообщите ему код этого компьютера — {code}. "
+                    "Ручные тесты, проверка IMEI в РФС и журнал работают без ключа."}
+
+
+def save_license(text):
+    """Проверить ключ и сохранить рядом с программой. Возвращает текст ошибки или ''."""
+    lic, why = parse_license(text)
+    why = why or license_problem(lic, date.today())
+    if why:
+        return why
+    try:
+        LICENSE_FILE.write_text(re.sub(r"\s+", "", text) + "\n", encoding="utf-8")
+    except OSError as e:
+        return f"Ключ верный, но не удалось его сохранить: {e}"
+    return ""
+
+
+# ------------------------------------------------------------- журнал ---
+# Каждая проверка пишется строкой в phonecheck_journal.jsonl, полный отчёт — в папку reports.
+JOURNAL_FILE = APP_DIR / "phonecheck_journal.jsonl"
+REPORTS_DIR = APP_DIR / "reports"
+
+
+def journal_load():
+    rows = []
+    try:
+        with open(JOURNAL_FILE, encoding="utf-8") as f:
+            for ln in f:
+                try:
+                    e = json.loads(ln)
+                except ValueError:
+                    continue   # оборванная строка (выключили компьютер) — пропускаем, остальное читаем
+                if isinstance(e, dict):
+                    e["imei"] = [str(x) for x in e["imei"]] if isinstance(e.get("imei"), list) else []
+                    rows.append(e)
+    except (OSError, UnicodeError):
+        pass
+    return rows
+
+
+def journal_add(entry):
+    try:
+        with open(JOURNAL_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def journal_save(rows):
+    """Переписать журнал целиком (через временный файл — при сбое прежний остаётся цел)."""
+    try:
+        tmp = JOURNAL_FILE.with_name(JOURNAL_FILE.name + ".tmp")
+        tmp.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in rows), encoding="utf-8")
+        os.replace(tmp, JOURNAL_FILE)
+        return True
+    except OSError:
+        return False
+
+
+def journal_seen(rows, imeis, serial):
+    """Прежние проверки этого же телефона (по IMEI или серийному номеру)."""
+    ids = {x for x in imeis if x}
+    return [e for e in rows if ids & set(e["imei"]) or (serial and e.get("serial") == serial)]
+
+
+def _csv_cell(v):
+    """Текст для ячейки таблицы. Название модели приходит с телефона, поэтому значение, которое Excel
+    принял бы за формулу (= + - @), получает апостроф в начале."""
+    s = "" if v is None else str(v)
+    if re.fullmatch(r"\d{14,17}", s):
+        return f'="{s}"'   # IMEI: иначе Excel покажет 3,5E+14
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+
+def journal_csv(path, rows):
+    """Выгрузка журнала для Excel (разделитель «;», кодировка с меткой — кириллица читается сразу)."""
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["Дата", "Тип", "Устройство", "Система", "IMEI 1", "IMEI 2", "Серийный номер", "Итог",
+                    "Проблем", "Замечаний", "Проверить вручную", "Брак по ручным тестам", "Файл отчёта"])
+        for e in rows:
+            im = e["imei"] + ["", ""]
+            w.writerow([_csv_cell(x) for x in (
+                str(e.get("t", "")).replace("T", " "), e.get("type", ""), e.get("dev", ""), e.get("os", ""),
+                im[0], im[1], e.get("serial", ""), e.get("verdict", ""), e.get("bad", ""), e.get("warn", ""),
+                e.get("unk", ""), ", ".join(map(str, e.get("manual_bad") or [])), e.get("report", ""))])
 
 
 UNK = "Не удалось узнать. Чтобы проверить точно: "
@@ -187,6 +442,8 @@ async def _check_iphone_async(log=print):
             cloud = await _t(cfg_service.get_cloud_configuration()) or {}
         except Exception:
             cloud, cloud_ok = {}, False
+        if cloud_ok and not cloud and act != "Activated":
+            cloud_ok = False   # до активации телефон ещё не получил настройки DEP — «не найден» было бы ложным
         supervised = bool(cloud.get("IsSupervised"))
         org = cloud.get("OrganizationName") or cloud.get("OrganizationDepartment")
         cfg_url = cloud.get("ConfigurationURL") or cloud.get("CloudConfigurationUIComplete")
@@ -299,6 +556,154 @@ def activate_iphone(log=print):
         return WARN, f"Активация не выполнена — {name}: {e}"
 
 
+# ------------------------------------------------ служба Apple (Windows) ---
+APPLE_MARK = "Служба Apple не найдена"
+APPLE_MSI = APP_DIR / "offline" / "AppleMobileDeviceSupport64.msi"
+APPLE_STORE = "ms-windows-store://pdp/?productid=9NP83LWLPZ9K"   # приложение «Apple Devices»
+
+
+def _ps_admin(script, env, timeout):
+    """PowerShell-команда с правами администратора (Windows покажет запрос). → код выхода, -1 = отказ."""
+    cmd = ("try { " + script + " } catch { exit -1 }")
+    pr = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout,
+                        env={**os.environ, **env}, creationflags=0x08000000)
+    return pr.returncode
+
+
+def _signed_by(path, who):
+    """У файла действующая подпись издателя who («Apple Inc.», «Samsung Electronics»). Проверяется перед
+    каждым запуском установщика с правами администратора: файл на флешке могли подменить."""
+    try:
+        sig = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "$s = Get-AuthenticodeSignature -LiteralPath $env:PC_F; "
+             "$s.Status.ToString() + '|' + $s.SignerCertificate.Subject"], stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, errors="replace", timeout=120, creationflags=0x08000000,
+            env={**os.environ, "PC_F": str(path)}).stdout.strip()
+    except Exception:
+        return False
+    return sig.startswith("Valid|") and bool(re.search(r'[|,]\s*(?:CN|O)="?' + re.escape(who), sig))
+
+
+def install_apple_service(log=print):
+    """Ставит драйвер iPhone «Apple Mobile Device Support» из папки offline (официальный файл Apple).
+    Нет файла — открывает «Apple Devices» в Microsoft Store. → (статус, текст)."""
+    if not IS_WIN:
+        return WARN, "Нужно только на Windows."
+    try:
+        q = subprocess.run(["sc", "query", "Apple Mobile Device Service"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, errors="replace", timeout=15, creationflags=0x08000000)
+        if q.returncode == 0 and "RUNNING" not in q.stdout:   # служба есть, но остановлена
+            log("Запускаю службу Apple…")
+            _ps_admin("Start-Process sc.exe -ArgumentList 'start \"Apple Mobile Device Service\"' "
+                      "-Verb RunAs -Wait -WindowStyle Hidden", {}, 120)
+            time.sleep(3)
+            q = subprocess.run(["sc", "query", "Apple Mobile Device Service"], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, errors="replace", timeout=15, creationflags=0x08000000)
+            if "RUNNING" in q.stdout:
+                return OK, "Служба Apple запущена."
+            return WARN, ("Служба Apple не запустилась: на запрос Windows нужно ответить «Да». Нажмите кнопку ещё "
+                          "раз или перезагрузите компьютер.")
+        if not APPLE_MSI.exists():
+            # файла с флешки нет — ставим тот же драйвер из каталога Windows (winget), нужен интернет
+            if shutil.which("winget"):
+                log("Скачиваю службу Apple — ответьте «Да» на запрос Windows…")
+                w = subprocess.run(["winget", "install", "--id", "Apple.AppleMobileDeviceSupport", "--exact",
+                                    "--source", "winget", "--silent", "--accept-source-agreements",
+                                    "--accept-package-agreements", "--disable-interactivity"],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=600, creationflags=0x08000000)
+                if w.returncode == 0:
+                    time.sleep(4)
+                    return OK, "Служба Apple установлена."
+            os.startfile(APPLE_STORE)
+            return WARN, ("Открыт Microsoft Store: нажмите «Получить» у приложения «Apple Devices», дождитесь "
+                          "установки, откройте его один раз и нажмите «Проверить ещё раз».")
+        if not _signed_by(APPLE_MSI, "Apple Inc."):
+            return WARN, ("Файл offline\\AppleMobileDeviceSupport64.msi не прошёл проверку подписи Apple — он "
+                          "повреждён или подменён. Удалите его и нажмите кнопку ещё раз.")
+        log("Устанавливаю службу Apple — ответьте «Да» на запрос Windows…")
+        code = _ps_admin("$p = Start-Process msiexec.exe -ArgumentList ('/i \"' + $env:PC_MSI + '\" /passive "
+                         "/norestart') -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
+                         {"PC_MSI": str(APPLE_MSI)}, 600)
+        if code in (0, 3010):
+            time.sleep(4)   # служба стартует не мгновенно
+            return OK, "Служба Apple установлена."
+        if code in (-1, 1602, 4294967295):
+            return WARN, "Установка отменена: на запрос Windows нужно ответить «Да». Нажмите кнопку ещё раз."
+        return WARN, (f"Служба Apple не установилась (код {code}). Запустите файл "
+                      "offline\\AppleMobileDeviceSupport64.msi вручную или поставьте «Apple Devices» "
+                      "из Microsoft Store.")
+    except subprocess.TimeoutExpired:
+        return WARN, "Установка не завершилась за 10 минут. Проверьте, не осталось ли открытым окно установщика."
+    except Exception as e:
+        return WARN, f"Не удалось установить службу Apple — {e.__class__.__name__}: {e}"
+
+
+# ------------------------------------------------ драйвер Samsung (Windows) ---
+SAMSUNG_MARK = "нет драйвера Samsung"
+SAMSUNG_EXE = APP_DIR / "offline" / "samsung-usb-driver.exe"
+SAMSUNG_URL = "https://developer.samsung.com/SDP/file/a2fcaf64-7aa3-49f7-b06f-9e646590d528"   # v1.9.5.0
+USB_VID = ""   # код производителя телефона, который нашёл usb_android_name()
+
+
+def samsung_driver_ok():
+    """Стоит ли полный драйвер Samsung (с ADB): True / False, None — узнать не удалось."""
+    try:
+        out = subprocess.run(["pnputil", "/enum-drivers"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                             errors="replace", timeout=30, creationflags=0x08000000).stdout
+    except Exception:
+        return None
+    return ("ssudadb" in out.lower()) if out and "inf" in out.lower() else None
+
+
+def install_samsung_driver(log=print):
+    """Ставит «Samsung USB Driver for Mobile Phones» из папки offline (нет файла — скачивает с сайта Samsung
+    и сверяет подпись). → (статус, текст)."""
+    if not IS_WIN:
+        return WARN, "Нужно только на Windows."
+    hand = "Установите вручную: developer.samsung.com/android-usb-driver"
+    try:
+        exe = SAMSUNG_EXE
+        if not exe.exists():
+            log("Скачиваю драйвер Samsung…")
+            exe.parent.mkdir(exist_ok=True)
+            part = exe.with_name("samsung-usb-driver.part.exe")
+            req = urllib.request.Request(SAMSUNG_URL, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                part.write_bytes(r.read())
+            if not _signed_by(part, "Samsung Electronics"):
+                part.unlink(missing_ok=True)
+                return WARN, "Скачанный файл не прошёл проверку подписи Samsung. " + hand
+            os.replace(part, exe)
+        elif not _signed_by(exe, "Samsung Electronics"):
+            return WARN, ("Файл offline\\samsung-usb-driver.exe не прошёл проверку подписи Samsung — он повреждён "
+                          "или подменён. Удалите его и нажмите кнопку ещё раз: программа скачает драйвер заново.")
+        log("Устанавливаю драйвер Samsung — ответьте «Да» на запрос Windows…")
+        code = _ps_admin("$p = Start-Process $env:PC_F -ArgumentList '/S' -Verb RunAs -Wait -PassThru; "
+                         "exit $p.ExitCode", {"PC_F": str(exe)}, 600)
+        if code in (-1, 4294967295):
+            return WARN, "Установка отменена: на запрос Windows нужно ответить «Да». Нажмите кнопку ещё раз."
+        time.sleep(3)
+        ok = samsung_driver_ok()
+        if ok is False:   # тихая установка не сработала — открываем обычный установщик
+            log("Открываю установщик Samsung — нажимайте «Далее» до конца…")
+            _ps_admin("Start-Process $env:PC_F -Verb RunAs -Wait", {"PC_F": str(exe)}, 900)
+            time.sleep(3)
+            ok = samsung_driver_ok()
+        if ok:
+            return OK, "Драйвер Samsung установлен — переподключите кабель телефона."
+        if ok is None:
+            return WARN, ("Не удалось узнать, установился ли драйвер Samsung. Переподключите кабель телефона и "
+                          "нажмите «Проверить ещё раз».")
+        return WARN, "Драйвер Samsung не установился. Запустите файл offline\\samsung-usb-driver.exe вручную."
+    except subprocess.TimeoutExpired:
+        return WARN, "Установка не завершилась вовремя. Проверьте, не осталось ли открытым окно установщика."
+    except Exception as e:
+        return WARN, f"Не удалось установить драйвер Samsung ({e.__class__.__name__}: {e}). " + hand
+
+
 # ------------------------------------------------ полный сброс телефона ---
 async def _erase_iphone_async(log):
     from pymobiledevice3.lockdown import create_using_usbmux
@@ -313,6 +718,10 @@ async def _erase_iphone_async(log):
             fmip = await _t(lockdown.get_value(domain="com.apple.fmip", key="IsAssociated"))
         except Exception:
             fmip = None
+        if fmip is None:   # состояние Локатора неизвестно — стирать нельзя: может остаться блокировка активации
+            return WARN, ("Сброс отменён: не удалось узнать, выключен ли Локатор. Проверьте на iPhone: Настройки → "
+                          "[имя вверху] → Локатор → «Найти iPhone» должен быть выключен. Затем сбросьте на самом "
+                          "телефоне: Настройки → Основные → Перенос или сброс iPhone → Стереть контент и настройки.")
         if fmip:   # после сброса останется блокировка активации — стирать нельзя
             return BAD, ("Сброс отменён: на iPhone включён Локатор (привязан iCloud). Сначала владелец должен "
                          "выйти из iCloud: Настройки → [имя вверху] → Выйти. Иначе после сброса телефон "
@@ -433,8 +842,8 @@ def check_iphone(log=print):
         elif "PasswordRequired" in name or "passcode" in msg.lower():
             hint = " → Разблокируйте iPhone (введите код) и повторите."
         elif "usbmux" in msg.lower() or "Usbmux" in name or name == "ConnectionFailedError":
-            note = ("Служба Apple не найдена. Для проверки iPhone на Windows установите «Apple Devices» "
-                    "или iTunes из Microsoft Store." if IS_WIN else "Служба usbmuxd недоступна.")
+            note = (APPLE_MARK + ". Нажмите «Установить службу Apple» — программа поставит её сама. "
+                    "Windows спросит разрешение — ответьте «Да»." if IS_WIN else "Служба usbmuxd недоступна.")
             return [(INFO, "NOTE", note)]
         return [(WARN, "iPhone: ошибка", f"Проверка не завершена — {name}: {msg}{hint}")]
 
@@ -514,7 +923,7 @@ def usb_android_name():
     """Имя Android-телефона, который Windows видит по USB (даже без отладки). '' — не видно / не Windows."""
     if not IS_WIN:
         return ""
-    ps = ("Get-PnpDevice -PresentOnly -Class WPD,USB -ErrorAction SilentlyContinue | "
+    ps = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-PnpDevice -PresentOnly -Class WPD,USB -ErrorAction SilentlyContinue | "
           "ForEach-Object { $_.InstanceId + '|' + $_.FriendlyName }")
     try:
         out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
@@ -522,11 +931,13 @@ def usb_android_name():
                              creationflags=0x08000000).stdout
     except Exception:
         return ""
-    best = ""
+    global USB_VID
+    best = USB_VID = ""
     for line in out.splitlines():
         iid, _, name = line.partition("|")
         vid = re.search(r"VID_([0-9A-F]{4})", iid.upper())
         if (vid and vid.group(1) in ANDROID_VIDS) or "ANDROID" in iid.upper():
+            USB_VID = vid.group(1) if vid else USB_VID
             # имя модели (WPD: «Galaxy S26 Ultra») лучше, чем «SAMSUNG Mobile USB Composite Device»
             if not best or "USB" in best.upper():
                 best = name.strip()
@@ -535,10 +946,16 @@ def usb_android_name():
 
 def check_android(adb, log=print):
     out = adb_run(adb, "devices")
-    lines = [l for l in out.splitlines()[1:] if l.strip()]
+    lines = [l for l in out.splitlines()[1:] if len(l.split()) >= 2 and not l.startswith("*")]
     if not lines:
         # ADB телефона не видит. Если Windows видит Android по кабелю — значит, выключена отладка по USB
         name = usb_android_name()
+        # Samsung без полного драйвера на компьютере не виден по ADB даже с включённой отладкой
+        if name and USB_VID == "04E8" and samsung_driver_ok() is False:
+            return [(INFO, "NOTE", f"Подключён {name}, но на компьютере {SAMSUNG_MARK}. Нажмите «Установить "
+                                   "драйвер Samsung» — программа поставит его сама. Windows спросит разрешение — "
+                                   "ответьте «Да». После установки переподключите кабель телефона. На телефоне "
+                                   "должна быть включена «Отладка по USB» (Настройки → Параметры разработчика).")]
         if name:
             return [(INFO, "NOTE", f"Подключён {name}, но «Отладка по USB» выключена. На телефоне: Настройки → "
                                    "Сведения о телефоне → Сведения о ПО → 7 раз нажмите «Номер сборки», затем "
@@ -553,7 +970,8 @@ def check_android(adb, log=print):
                                    "(Knox Guard, MDM). Не принимайте без ручной проверки: Настройки → "
                                    "Безопасность → Другие параметры безопасности → Администраторы устройства.")]
         return None
-    serial, state = lines[0].split()[:2]
+    ready = [l for l in lines if l.split()[1] == "device"]   # из нескольких берём тот, что готов к проверке
+    serial, state = (ready or lines)[0].split()[:2]
     if state == "unauthorized":
         return [(INFO, "NOTE", "На телефоне появилось окно «Разрешить отладку?» — нажмите «Разрешить» и повторите.")]
     if state != "device":
@@ -577,7 +995,9 @@ def check_android(adb, log=print):
                      f"Проверен только {serial}. Оставьте один телефон и повторите."))
     rows.append((INFO, "Устройство", f"{prop('ro.product.manufacturer')} {prop('ro.product.model')}"))
     rows.append((INFO, "Android", prop("ro.build.version.release")))
-    is_samsung = "samsung" in (prop("ro.product.manufacturer") + prop("ro.product.brand")).lower()
+    maker = (prop("ro.product.manufacturer") + prop("ro.product.brand")).lower().strip()
+    # производитель не прочитался — проверяем как Samsung: строки Knox покажут «не удалось узнать», а не «не Samsung»
+    is_samsung = "samsung" in maker or not maker
     sn = prop("ro.serialno") or prop("ro.boot.serialno")
     if sn:
         rows.append((INFO, "Серийный номер", sn))
@@ -806,7 +1226,7 @@ def android_lending(sh, sdk, pkgs, pkgs_visible, pkgs_disabled):
             st = BAD if r in RESTRICTIONS_BAD else WARN
             rows.append((st, "Ограничение системы", f"{r} — {RESTRICTION_NAMES.get(r, 'ограничение администратора')}"))
             (bad if st == BAD else warn).append(r)
-    elif not ud.strip():
+    else:   # блок владельца не нашёлся (пустой ответ или другой формат) — ограничения не проверены
         unknown.append("ограничения")
 
     # 5. Состояние предустановленного контроллера Device Lock (для справки)
@@ -1024,7 +1444,9 @@ def android_hardware(adb, serial, sh, prop):
               "смотрите строки «OEM LOCK» и «WARRANTY VOID». Выйти: громкость вниз + питание 7 секунд")
     if not vb:
         rows.append(unk("Загрузчик", dl_how + ". Должно быть OEM LOCK: ON"))
-    is_samsung = "samsung" in (prop("ro.product.manufacturer") + prop("ro.product.brand")).lower()
+    maker = (prop("ro.product.manufacturer") + prop("ro.product.brand")).lower().strip()
+    # производитель не прочитался — проверяем как Samsung: строки Knox покажут «не удалось узнать», а не «не Samsung»
+    is_samsung = "samsung" in maker or not maker
     wb = prop("ro.boot.warranty_bit")
     if not wb and is_samsung:
         rows.append(unk("Knox Warranty", dl_how + ". Должно быть WARRANTY VOID: 0x0"))
@@ -1379,13 +1801,15 @@ TILES = (
 
 PAGES = (("◉", "Автопроверка", "Блокировки, MDM, рассрочка, батарея и данные устройства"),
          ("☰", "Ручные тесты", "Отметьте каждый пункт после проверки руками"),
-         ("#", "IMEI в базе РФС", "imei.rfs.gov.kz — регистрация телефона в Казахстане"))
+         ("#", "IMEI в базе РФС", "imei.rfs.gov.kz — регистрация телефона в Казахстане"),
+         ("≡", "Журнал", "Все проверенные телефоны: поиск по IMEI, модели и серийному номеру"),
+         ("i", "Лицензия", "Версия программы, ключ и код этого компьютера"))
 
 HOWTO = (
     ("iPhone", ["Подключите кабелем и разблокируйте экран",
                 "Нажмите «Доверять этому компьютеру» и введите код-пароль",
                 "Нажмите «Проверить телефон» слева"],
-     "На Windows нужно приложение «Apple Devices» или iTunes." if IS_WIN else ""),
+     "Если на компьютере нет службы Apple, программа предложит установить её сама." if IS_WIN else ""),
     ("Android / Samsung", ["Настройки → О телефоне → 7 раз нажмите «Номер сборки»",
                            "Параметры разработчика → включите «Отладка по USB»",
                            "Подключите кабель и нажмите «Разрешить» на телефоне"],
@@ -1587,7 +2011,7 @@ class App:
         self.root = root
         root.title("PhoneCheck — проверка телефона")
         root.geometry(f"{px(1180)}x{px(820)}")
-        root.minsize(px(980), px(640))
+        root.minsize(px(980), px(700))
         root.configure(bg=T["bg"])
         self.q = queue.Queue()
         self.report = []
@@ -1608,15 +2032,20 @@ class App:
         self.page_sub.pack(anchor="w", pady=(px(2), 0))
 
         self.pages = [Scroll(main) for _ in PAGES]
-        self.auto, self.man, self.rfs_box = (p.inner for p in self.pages)
+        self.auto, self.man, self.rfs_box, self.jour_box, self.lic_box = (p.inner for p in self.pages)
         self.manual, self._built = [], False
+        self.entry = None            # строка журнала текущей проверки
+        self.lic = license_state()
+        self._lic_badge()
         self._build_placeholder()
-        root.bind_all("<MouseWheel>", lambda e: self.pages[self.cur].wheel(e))
+        # у таблицы журнала своя прокрутка — страницу под ней не двигаем
+        root.bind_all("<MouseWheel>", lambda e: None if isinstance(e.widget, ttk.Treeview)
+                      else self.pages[self.cur].wheel(e))
         # Клавиатура: F5 — проверить, Ctrl+S — сохранить отчёт, Ctrl+1/2/3 — разделы
         root.bind("<F5>", lambda e: self.start())
         root.bind("<Control-s>", lambda e: self.save())
         root.bind("<Control-S>", lambda e: self.save())
-        for i in range(3):
+        for i in range(len(PAGES)):
             root.bind(f"<Control-Key-{i + 1}>", lambda e, k=i: self.select_tab(k))
         # новая версия ищется в фоне; нет интернета — программа просто работает дальше
         threading.Thread(target=lambda: self.q.put(("update", check_update())), daemon=True).start()
@@ -1632,6 +2061,8 @@ class App:
             self._built = True
             self._build_manual()
             self._build_rfs()
+            self._build_journal()
+            self._build_license()
 
     @staticmethod
     def _preload():
@@ -1661,6 +2092,13 @@ class App:
                      lightcolor=T["bg"], darkcolor=T["bg"], gripcount=0, width=px(8), arrowsize=px(8),
                      relief="flat")
         st.map("Hidden.Vertical.TScrollbar", background=[("active", T["bg"])])
+        st.configure("Journal.Treeview", background=T["card"], fieldbackground=T["card"], foreground=T["text"],
+                     rowheight=px(30), font=(FONT, 10), borderwidth=0, relief="flat")
+        st.configure("Journal.Treeview.Heading", background=T["field"], foreground=T["muted"],
+                     font=(FONT, 9, "bold"), relief="flat", borderwidth=0, padding=(px(8), px(7)))
+        st.map("Journal.Treeview", background=[("selected", T["accent_softer"])],
+               foreground=[("selected", T["text"])])
+        st.map("Journal.Treeview.Heading", background=[("active", T["field"])])
 
     def _build_sidebar(self):
         W = px(268)
@@ -1706,7 +2144,7 @@ class App:
         help_.pack(fill="x")
         tk.Label(help_.body, text="Быстрые клавиши", fg=T["side_text"], bg=T["side_hover"],
                  font=(FONT, 9, "bold")).pack(anchor="w", pady=(0, px(8)))
-        for key, txt in (("F5", "проверить телефон"), ("Ctrl + S", "сохранить отчёт"), ("Ctrl + 1…3", "разделы")):
+        for key, txt in (("F5", "проверить телефон"), ("Ctrl + S", "сохранить отчёт"), ("Ctrl + 1…5", "разделы")):
             r = tk.Frame(help_.body, bg=T["side_hover"])
             r.pack(fill="x", pady=px(2))
             tk.Label(r, text=key, fg="#FFFFFF", bg=T["side_line"], font=(FONT, 8, "bold"), width=10,
@@ -1750,6 +2188,32 @@ class App:
         kw = {"creationflags": 0x08000000} if IS_WIN else {}
         subprocess.Popen([sys.executable, str(Path(__file__).resolve())], **kw)
         self.root.destroy()
+
+    # ---------- служба Apple ----------
+    def start_apple(self, fn=install_apple_service):
+        if self.busy:
+            return
+        self.busy = True
+        self.btn.disable()
+        self.apple_btn.disable()
+        self.apple_note.configure(text="Устанавливаю… Ответьте «Да» на запрос Windows.")
+        self.set_dot("#F59E0B")
+        threading.Thread(target=lambda: self.q.put(("apple", fn(self.log))), daemon=True).start()
+
+    def _apple_done(self, res):
+        st, text = res
+        self.busy = False
+        self.btn.enable()
+        self.trace(f"Установка компонента: {text}")
+        if st == OK:
+            self.status.configure(text=text)
+            self.start()
+            return
+        self.set_dot(T[st])
+        if self.apple_note is not None and self.apple_note.winfo_exists():
+            self.apple_note.configure(text=text)
+            self.apple_btn.enable()
+            self.pages[0].refresh()
 
     # ---------- активация iPhone после сброса ----------
     def _activation_card(self):
@@ -1911,13 +2375,27 @@ class App:
         tk.Frame(c.body, bg=line, height=max(1, px(1))).pack(fill="x", pady=(px(18), px(14)))
         act = tk.Frame(c.body, bg=bg)
         act.pack(fill="x")
+        txt = " ".join(lines or ()) if IS_WIN else ""
+        fix = (("Установить службу Apple", install_apple_service) if APPLE_MARK in txt else
+               ("Установить драйвер Samsung", install_samsung_driver) if SAMSUNG_MARK in txt else None)
+        apple = bool(fix)   # недостающий компонент программа ставит сама
+        need_key = LICENSE_MARK in " ".join(lines or ())
         RoundButton(act, "Проверить ещё раз" if tone else "▶   Проверить телефон", self.start,
-                    kind="primary").pack(side="right")
-        lb = tk.Label(act, text="Исправьте и повторите проверку — кнопка справа или F5." if tone else
+                    kind="ghost" if apple or need_key else "primary").pack(side="right")
+        if need_key:
+            RoundButton(act, "Ввести ключ  →", lambda: self.select_tab(4), kind="primary").pack(
+                side="right", padx=(0, px(10)))
+        if apple:   # службу Apple программа ставит сама
+            self.apple_btn = RoundButton(act, fix[0], lambda: self.start_apple(fix[1]), kind="primary")
+            self.apple_btn.pack(side="right", padx=(0, px(10)))
+        lb = tk.Label(act, text="Ключ вводится один раз на этом компьютере." if need_key else
+                      "Займёт 1–2 минуты, потом проверка начнётся сама." if apple else
+                      "Исправьте и повторите проверку — кнопка справа или F5." if tone else
                       "Проверка занимает 5–20 секунд. Экран телефона должен быть разблокирован.",
                       fg=T["text"] if tone else T["muted"], bg=bg, font=(FONT, 10), justify="left", anchor="w")
         lb.pack(side="left")
-        page.wrap.append((lb, px(290)))
+        self.apple_note = lb if apple else None
+        page.wrap.append((lb, px(520 if apple else 290)))
         if mode != "idle" or len(parts) > 1:   # шаги уже есть в карточке — общая памятка не нужна
             page.refresh()
             return
@@ -1977,10 +2455,18 @@ class App:
     def start(self):
         if self.busy:
             return
+        self.lic = license_state()
+        self._lic_badge()
+        if not self.lic["ok"]:   # пробный период или срок ключа закончился
+            self._build_placeholder(self.lic["title"], [self.lic["text"]], icon="!", tone=WARN)
+            self.set_dot(T[WARN])
+            self.select_tab(0)
+            return
         self.busy = True
         self.btn.set_text("Проверяю…")
         self.btn.disable()
         self.report = []
+        self.entry = None
         self.verdict_text = ""
         self.set_dot("#F59E0B")
         self._build_placeholder("Идёт проверка…", ["Не отключайте телефон. Обычно 5–20 секунд."], mode="busy")
@@ -2040,11 +2526,22 @@ class App:
                     self._activation_done(data)
                 elif kind == "reset":
                     self._reset_done(data)
+                elif kind == "apple":
+                    self._apple_done(data)
                 else:
                     self.show(data)
         except queue.Empty:
             pass
-        self.root.after(100, self.poll)
+        except Exception as e:   # ошибка в обработчике не должна останавливать очередь — иначе окно «зависнет»
+            self.trace(f"Ошибка окна: {e.__class__.__name__}: {e}")
+            if self.busy:
+                self.busy = False
+                self.btn.set_text("▶   Проверить телефон")
+                self.btn.enable()
+        try:
+            self.root.after(100, self.poll)
+        except tk.TclError:
+            pass   # окно уже закрыто
 
     @staticmethod
     def _group(key):
@@ -2067,7 +2564,10 @@ class App:
         if not results:
             ask = [n for n in notes if re.search(r"Разрешить|Доверять|Разблокируйте", n[2])]
             dbg = [n for n in notes if "Отладка по USB» выключена" in n[2]]
-            if dbg:      # Windows видит телефон, а отладка выключена
+            if any(SAMSUNG_MARK in n[2] for n in notes):   # нет драйвера на компьютере
+                title, icon = "Установите драйвер Samsung", "!"
+                lines = [v for _, _, v in notes if SAMSUNG_MARK in v]
+            elif dbg:    # Windows видит телефон, а отладка выключена
                 title, icon = "Включите «Отладку по USB» на телефоне", "!"
                 lines = [v for _, _, v in dbg]
             elif ask:    # телефон найден, но ждёт действия на экране
@@ -2189,6 +2689,9 @@ class App:
                 self._group_card(gname, dev_name, items)
 
         self._reset_card([d for d, _ in results])
+        seen = self._journal_record(results, all_rows, found, dev, osv, kind, title, (n_bad, n_warn, n_unk))
+        if seen:
+            notes = list(notes) + [(INFO, "Журнал", seen)]
 
         if notes:
             nc = Card(self.auto, padx=24, pady=16)
@@ -2570,6 +3073,292 @@ class App:
         self.rfs_note.configure(text=err or "Окна сайта РФС открыты. Отметьте «Я не робот» и нажмите «Проверить».",
                                 fg=T[BAD + "_text"] if err else T[OK + "_text"])
 
+    # ---------- журнал проверок ----------
+    @staticmethod
+    def _report_file(e):
+        """Файл отчёта из строки журнала — только внутри папки reports (журнал могли поправить руками)."""
+        rel = str(e.get("report") or "")
+        return APP_DIR / rel if re.fullmatch(r"reports/[\w-]+/[\w-]+\.txt", rel) else None
+
+    def _report_lines(self):
+        head = [f"Проверка телефона — {datetime.now():%d.%m.%Y %H:%M}",
+                f"Итог автопроверки: {self.verdict_text or 'не выполнялась'}",
+                f"IMEI: {self.imei1.get()} {self.imei2.get()}".strip(), ""]
+        return head + self.report + self.manual_report()
+
+    def _write_report(self):
+        """Копия отчёта в папке reports — её открывает журнал."""
+        f = self._report_file(self.entry) if self.entry else None
+        if not f:
+            return
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("\n".join(self._report_lines()), encoding="utf-8")
+        except OSError as e:
+            self.trace(f"Отчёт в папку reports не записан: {e}")
+
+    def _journal_record(self, results, all_rows, imeis, dev, osv, kind, verdict, counts):
+        """Записать проверку в журнал и отчёт в папку reports. Возвращает заметку, если телефон уже проверяли."""
+        now = datetime.now()
+        serial = next((v for _, k, v in all_rows if k == "Серийный номер" and not v.startswith(UNK)), "")
+        rows = journal_load()
+        prev = journal_seen(rows, imeis, serial)
+        ident = re.sub(r"[^\w-]", "", imeis[0] if imeis else serial)[:24] or "bez-nomera"
+        entry = {"t": now.isoformat(timespec="seconds"), "type": " + ".join(d for d, _ in results),
+                 "dev": dev.strip(), "os": osv, "imei": list(imeis), "serial": serial, "verdict": verdict,
+                 "kind": kind, "bad": counts[0], "warn": counts[1], "unk": counts[2], "manual_bad": [],
+                 "report": f"reports/{now:%Y-%m}/{now:%Y-%m-%d_%H-%M-%S}_{ident}.txt"}
+        again = False
+        if prev and prev[-1] is rows[-1]:
+            try:
+                again = (now - datetime.fromisoformat(str(rows[-1].get("t")))).total_seconds() < 900
+            except ValueError:
+                pass
+        if again:   # тот же телефон проверили повторно подряд — обновляем строку, а не добавляем новую
+            if self._report_file(rows[-1]):
+                entry["report"] = rows[-1]["report"]
+            rows[-1] = entry
+            journal_save(rows)
+            prev = prev[:-1]
+        else:
+            journal_add(entry)
+        self.entry = entry
+        self._write_report()
+        self._journal_fill()
+        if not prev:
+            return ""
+        try:
+            when = f"{datetime.fromisoformat(str(prev[-1].get('t'))):%d.%m.%Y в %H:%M}"
+        except ValueError:
+            when = "раньше"
+        n = len(prev)
+        return (f"этот телефон уже проверяли {n} {plural(n, 'раз', 'раза', 'раз')}, последний — {when}, "
+                f"итог «{prev[-1].get('verdict', '')}». Все проверки — в разделе «Журнал».")
+
+    def _build_journal(self):
+        page = self.pages[3]
+        bg = T["card"]
+        c = Card(self.jour_box, padx=26, pady=22)
+        c.pack(fill="x")
+        top = tk.Frame(c.body, bg=bg)
+        top.pack(fill="x")
+        disc(top, 54, T["accent_soft"], "≡", fg=T["accent"], font=(FONT, 20, "bold")).pack(side="left", anchor="n")
+        tb = tk.Frame(top, bg=bg)
+        tb.pack(side="left", fill="x", expand=True, padx=(px(16), 0))
+        tk.Label(tb, text="Журнал проверок", fg=T["text"], bg=bg, font=(FONT_H, 17, "bold")).pack(anchor="w")
+        self.jour_sub = tk.Label(tb, text="", fg=T["muted"], bg=bg, font=(FONT, 10), justify="left", anchor="w")
+        self.jour_sub.pack(anchor="w", pady=(px(2), 0))
+        page.wrap.append((self.jour_sub, px(170)))
+
+        tk.Label(c.body, text="ПОИСК: IMEI, МОДЕЛЬ, СЕРИЙНЫЙ НОМЕР ИЛИ ДАТА", fg=T["muted"], bg=bg,
+                 font=(FONT, 8, "bold")).pack(anchor="w", pady=(px(18), px(6)))
+        sf = tk.Frame(c.body, bg=bg)
+        sf.pack(fill="x")
+        RoundButton(sf, "Выгрузить в Excel", self.journal_export, kind="ghost").pack(side="right", padx=(px(10), 0))
+        RoundButton(sf, "Открыть отчёт", self.journal_open, kind="secondary").pack(side="right", padx=(px(10), 0))
+        box = Card(sf, fill=T["field"], border=T["line"], radius=10, padx=14, pady=9)
+        box.pack(side="left", fill="x", expand=True)
+        self.jour_q = tk.StringVar()
+        ent = tk.Entry(box.body, textvariable=self.jour_q, font=(FONT, 11), relief="flat", bd=0, bg=T["field"],
+                       fg=T["text"], insertbackground=T["accent"], highlightthickness=0)
+        ent.pack(fill="x")
+        ent.bind("<FocusIn>", lambda e: box.set_border(T["accent"]))
+        ent.bind("<FocusOut>", lambda e: box.set_border(T["line"]))
+        self.jour_q.trace_add("write", lambda *a: self._journal_fill())
+
+        tf = tk.Frame(c.body, bg=T["line"], padx=max(1, px(1)), pady=max(1, px(1)))
+        tf.pack(fill="x", pady=(px(14), 0))
+        cols = (("t", "Дата", 138, False), ("dev", "Устройство", 230, True), ("imei", "IMEI", 150, False),
+                ("verdict", "Итог", 250, True))
+        tv = ttk.Treeview(tf, columns=[k for k, *_ in cols], show="headings", height=13, style="Journal.Treeview",
+                          selectmode="browse")
+        for k, name, w, stretch in cols:
+            tv.heading(k, text=name, anchor="w")
+            tv.column(k, width=px(w), minwidth=px(90), anchor="w", stretch=stretch)
+        for st in (OK, WARN, BAD):
+            tv.tag_configure(st, foreground=T[st + "_text"])
+        sb = ttk.Scrollbar(tf, orient="vertical", command=tv.yview, style="Slim.Vertical.TScrollbar")
+        tv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        tv.pack(side="left", fill="both", expand=True)
+        tv.bind("<Double-1>", lambda e: self.journal_open())
+        tv.bind("<Return>", lambda e: self.journal_open())
+        self.jour_tv, self.jour_rows, self.jour_shown = tv, {}, []
+        self.jour_note = tk.Label(c.body, text="Двойной щелчок по строке открывает полный отчёт этой проверки.",
+                                  fg=T["muted"], bg=bg, font=(FONT, 10), justify="left", anchor="w")
+        self.jour_note.pack(fill="x", pady=(px(12), 0))
+        page.wrap.append((self.jour_note, px(120)))
+        self._journal_fill()
+
+    def _journal_fill(self):
+        tv = getattr(self, "jour_tv", None)
+        if tv is None:
+            return
+        rows = journal_load()
+        q = self.jour_q.get().strip().lower()
+        tv.delete(*tv.get_children())
+        self.jour_rows, self.jour_shown = {}, []
+        for e in reversed(rows):
+            t = str(e.get("t", ""))
+            try:
+                t = f"{datetime.fromisoformat(t):%d.%m.%Y %H:%M}"
+            except ValueError:
+                pass
+            hay = " ".join([t, str(e.get("dev", "")), str(e.get("serial", "")), str(e.get("verdict", "")),
+                            str(e.get("type", ""))] + e["imei"]).lower()
+            if q and q not in hay:
+                continue
+            self.jour_shown.append(e)
+            if len(self.jour_shown) > 500:   # в окне — последние 500, в выгрузке — все найденные
+                continue
+            kind = e.get("kind")
+            iid = tv.insert("", "end", values=(t, str(e.get("dev", "")) or str(e.get("type", "")),
+                                               " / ".join(e["imei"]) or str(e.get("serial", "")) or "—",
+                                               str(e.get("verdict", ""))),
+                            tags=(kind,) if kind in (OK, WARN, BAD) else ())
+            self.jour_rows[iid] = e
+        n = len(self.jour_shown)
+        if not rows:
+            txt = "Пока пусто. Каждая проверка телефона записывается сюда сама — сохранять ничего не нужно."
+        elif q:
+            txt = f"Найдено: {n} из {len(rows)}." + ("" if n else " Проверьте номер — можно ввести часть IMEI.")
+        else:
+            txt = (f"Всего проверок: {len(rows)}." + (" Показаны последние 500 — для остальных пользуйтесь поиском."
+                                                      if n > 500 else ""))
+        self.jour_sub.configure(text=txt)
+
+    def journal_open(self):
+        sel = self.jour_tv.selection()
+        e = self.jour_rows.get(sel[0]) if sel else None
+        if not e:
+            self.jour_note.configure(text="Сначала выберите строку в таблице.", fg=T[WARN + "_text"])
+            return
+        f = self._report_file(e)
+        if not f or not f.exists():
+            self.jour_note.configure(text="Файл отчёта этой проверки не найден — его удалили или перенесли "
+                                          "программу без папки reports.", fg=T[WARN + "_text"])
+            return
+        try:
+            if IS_WIN:
+                os.startfile(str(f))
+            else:
+                subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(f)])
+            self.jour_note.configure(text=f"Открыт отчёт: {f.name}", fg=T["muted"])
+        except OSError as err:
+            self.jour_note.configure(text=f"Не удалось открыть отчёт: {err}", fg=T[BAD + "_text"])
+
+    def journal_export(self):
+        if not self.jour_shown:
+            self.jour_note.configure(text="Выгружать нечего: в таблице нет строк.", fg=T[WARN + "_text"])
+            return
+        path = filedialog.asksaveasfilename(initialfile=f"zhurnal_{datetime.now():%Y-%m-%d}.csv",
+                                            defaultextension=".csv", filetypes=[("Таблица Excel (CSV)", "*.csv")])
+        if not path:
+            return
+        try:
+            journal_csv(path, self.jour_shown)
+            self.jour_note.configure(text=f"Выгружено строк: {len(self.jour_shown)}. Файл открывается в Excel.",
+                                     fg=T[OK + "_text"])
+        except OSError as err:
+            self.jour_note.configure(text=f"Не удалось записать файл: {err}", fg=T[BAD + "_text"])
+
+    # ---------- лицензия ----------
+    def _lic_badge(self):
+        s = self.lic
+        if not s["ok"]:
+            self.nav[4].set_badge("!", tone=BAD)
+        elif s["kind"] == "trial" or (s["days"] is not None and s["days"] <= 30):
+            self.nav[4].set_badge(f"{s['days']} дн.", tone=WARN)
+        else:
+            self.nav[4].set_badge("")
+
+    def _build_license(self, note="", note_tone=None):
+        self._clear(self.lic_box)
+        page = self.pages[4]
+        s = self.lic
+        tone = OK if s["kind"] == "license" else (WARN if s["ok"] else BAD)
+        bg = T[tone + "_bg"]
+        c = Card(self.lic_box, fill=bg, border=T[tone + "_line"], padx=26, pady=22)
+        c.pack(fill="x")
+        top = tk.Frame(c.body, bg=bg)
+        top.pack(fill="x")
+        disc(top, 54, T[tone], GLYPH[tone], font=(FONT, 20, "bold")).pack(side="left", anchor="n")
+        tb = tk.Frame(top, bg=bg)
+        tb.pack(side="left", fill="x", expand=True, padx=(px(16), 0))
+        tk.Label(tb, text=s["title"], fg=T[tone + "_text"], bg=bg, font=(FONT_H, 17, "bold")).pack(anchor="w")
+        lb = tk.Label(tb, text=s["text"], fg=T["text"], bg=bg, font=(FONT, 10), justify="left", anchor="w")
+        lb.pack(anchor="w", pady=(px(2), 0))
+        page.wrap.append((lb, px(140)))
+        tf = tk.Frame(c.body, bg=bg)
+        tf.pack(fill="x", pady=(px(18), 0))
+        for i, (a, b) in enumerate((("Версия программы", VERSION),
+                                    ("Лицензия выдана", s["name"] or "пробный период"),
+                                    ("Действует до", s["until"]),
+                                    ("Код этого компьютера", machine_code()))):
+            _, _, val = tile(tf, i, a, b, line=T[tone + "_line"])
+            page.wrap.append((val, px(60), 4))
+
+        k = Card(self.lic_box, padx=26, pady=20)
+        k.pack(fill="x", pady=(px(16), 0))
+        bg = T["card"]
+        tk.Label(k.body, text="Лицензионный ключ", fg=T["text"], bg=bg, font=(FONT_H, 13, "bold")).pack(anchor="w")
+        lb = tk.Label(k.body, text="Ключ выдаётся на этот компьютер. Сообщите продавцу код компьютера, получите "
+                      "ключ, вставьте его сюда и нажмите «Активировать»." + (f" Продавец: {SELLER}." if SELLER else ""),
+                      fg=T["muted"], bg=bg, font=(FONT, 10), justify="left", anchor="w")
+        lb.pack(fill="x", pady=(px(4), px(14)))
+        page.wrap.append((lb, px(90)))
+        box = Card(k.body, fill=T["field"], border=T["line"], radius=10, padx=14, pady=11)
+        box.pack(fill="x")
+        self.lic_key = tk.StringVar()
+        ent = tk.Entry(box.body, textvariable=self.lic_key, font=(MONO, 11), relief="flat", bd=0, bg=T["field"],
+                       fg=T["text"], insertbackground=T["accent"], highlightthickness=0)
+        ent.pack(fill="x")
+        ent.bind("<FocusIn>", lambda e: box.set_border(T["accent"]))
+        ent.bind("<FocusOut>", lambda e: box.set_border(T["line"]))
+        ent.bind("<Return>", lambda e: self.license_activate())
+        tk.Frame(k.body, bg=T["line"], height=max(1, px(1))).pack(fill="x", pady=(px(18), px(14)))
+        act = tk.Frame(k.body, bg=bg)
+        act.pack(fill="x")
+        RoundButton(act, "Активировать", self.license_activate, kind="primary").pack(side="right")
+        RoundButton(act, "Вставить из буфера", self.license_paste, kind="ghost").pack(side="right", padx=(0, px(10)))
+        RoundButton(act, "Скопировать код", self.license_copy, kind="ghost").pack(side="right", padx=(0, px(10)))
+        self.lic_note = tk.Label(act, text=note, fg=T[note_tone + "_text"] if note_tone else T["muted"], bg=bg,
+                                 font=(FONT, 10, "bold" if note else "normal"), justify="left", anchor="w")
+        self.lic_note.pack(side="left")
+        page.wrap.append((self.lic_note, px(560)))
+        page.refresh()
+
+    def _lic_say(self, text, tone=None):
+        self.lic_note.configure(text=text, fg=T[tone + "_text"] if tone else T["muted"], font=(FONT, 10, "bold"))
+        self.pages[4].refresh()
+
+    def license_copy(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(machine_code())
+        self._lic_say(f"Код {machine_code()} скопирован — отправьте его продавцу.", OK)
+
+    def license_paste(self):
+        try:
+            self.lic_key.set(re.sub(r"\s+", "", self.root.clipboard_get()))
+            self._lic_say("Ключ вставлен. Нажмите «Активировать».")
+        except tk.TclError:
+            self._lic_say("В буфере обмена нет текста. Сначала скопируйте ключ.", WARN)
+
+    def license_activate(self):
+        if not self.lic_key.get().strip():
+            self._lic_say("Сначала вставьте ключ в поле.", WARN)
+            return
+        err = save_license(self.lic_key.get())
+        if err:
+            self._lic_say(err, BAD)
+            return
+        self.lic = license_state()
+        self._lic_badge()
+        self._build_license("Ключ принят. Программа активирована.", OK)
+        if not self.busy and not self.report:   # убрать экран «Пробный период закончился»
+            self._build_placeholder()
+            self.set_dot("#64748B")
+
     # ---------- отчёт ----------
     def save(self):
         self._build_rest()
@@ -2578,12 +3367,24 @@ class App:
             return
         name = f"proverka_{datetime.now():%Y-%m-%d_%H-%M}.txt"
         path = filedialog.asksaveasfilename(initialfile=name, defaultextension=".txt")
-        if path:
-            head = [f"Проверка телефона — {datetime.now():%d.%m.%Y %H:%M}",
-                    f"Итог автопроверки: {self.verdict_text or 'не выполнялась'}",
-                    f"IMEI: {self.imei1.get()} {self.imei2.get()}".strip(), ""]
-            Path(path).write_text("\n".join(head + self.report + self.manual_report()), encoding="utf-8")
-            self.status.configure(text="Отчёт сохранён")
+        if not path:
+            return
+        try:
+            Path(path).write_text("\n".join(self._report_lines()), encoding="utf-8")
+        except OSError as e:
+            messagebox.showerror("Отчёт", f"Не удалось сохранить отчёт: {e}\n\nВыберите другую папку.")
+            return
+        self.status.configure(text="Отчёт сохранён")
+        if self.entry:   # в журнал — результаты ручных тестов, в папку reports — тот же отчёт
+            self.entry["manual_bad"] = [n for n, v, _ in self.manual if v.get() == "bad"]
+            rows = journal_load()
+            for i in range(len(rows) - 1, -1, -1):
+                if rows[i].get("t") == self.entry["t"]:
+                    rows[i] = self.entry
+                    journal_save(rows)
+                    break
+            self._write_report()
+            self._journal_fill()
 
 
 # ------------------------------------------------------ элементы дизайна ---
@@ -2938,6 +3739,16 @@ if __name__ == "__main__":
         sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "--make-version":
         print(make_version(" ".join(sys.argv[2:])))
+        sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
+        # пробный запуск перед установкой обновления: окно строится целиком и закрывается; ошибка — код не 0
+        root = tk.Tk()
+        root.withdraw()
+        root.report_callback_exception = lambda *a: os._exit(3)
+        app = App(root)
+        app._build_rest()
+        root.update()
+        root.destroy()
         sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "--dump":
         dump_report(sys.argv[2])
