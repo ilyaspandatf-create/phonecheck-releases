@@ -1,6 +1,6 @@
 {
- "version": "2026.12.17",
- "sha256": "9d132107d8bfe38fc2a8e267205b4b2b21aa53a5f6d732b9f896d6521107739f",
- "notes": "Кнопки «Активировать iPhone» и «Сбросить телефон» теперь всегда в боковой панели.",
- "sig": "LZbXUHkFIz2HhhXg7gCsQkQg4ui2VITceXdnVzMQzt8ZqQlyUQPwdx/k0E+GM2FYperIiLOLG55v0plJPQ83BQ=="
+ "version": "2026.12.18",
+ "sha256": "5bed23b81884a59b6d97bd97eb9153daa0b821e121aff7eab07ad37286dfded3",
+ "notes": "На экран активации iPhone добавлена подсказка с порядком действий для залогового телефона (сначала владелец выходит из iCloud, потом активация, настройку проходят вручную).",
+ "sig": "i1GqzHvV1087SUgcYfGzJ4LlqIbFJSj/13xTFe4+K2DH12xNCP9vOwgapyqnA1ZNWcavL+nCLAMC2r+U89CpDA=="
 }

@@ -63,7 +63,7 @@ IPHONE_STEP_TIMEOUT = 25
 IPHONE_TOTAL_TIMEOUT = 180
 ANDROID_TOTAL_TIMEOUT = 240
 LOG_FILE = Path(__file__).resolve().with_name("phonecheck_log.txt")
-VERSION = "2026.12.17"
+VERSION = "2026.12.18"
 # Папка с обновлениями в интернете (в ней version.json и phone_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/"
 
@@ -2295,8 +2295,17 @@ class App:
                       "Интернет берётся с компьютера, Wi‑Fi на телефоне не нужен. Если телефон привязан к чужому "
                       "Apple ID, Apple откажет, и программа покажет блокировку активации.",
                       fg=T["text"], bg=bg, font=(FONT, 10), justify="left", anchor="w")
-        lb.pack(fill="x", pady=(px(4), px(14)))
+        lb.pack(fill="x", pady=(px(4), px(8)))
         page.wrap.append((lb, px(90)))
+        steps = tk.Label(c.body, text="Порядок для залогового телефона:\n"
+                         "1. Владелец выходит из iCloud на телефоне: Настройки → его имя вверху → «Выйти». "
+                         "Без этого Apple откажет в активации, и телефон останется заблокированным.\n"
+                         "2. Нажмите «Активировать iPhone» — программа активирует его через сервер Apple.\n"
+                         "3. Остальную настройку (язык, регион, Wi‑Fi) пройдите пальцами на самом телефоне — "
+                         "по кабелю это сделать нельзя, телефон «сам» её не проходит.",
+                         fg=T["text"], bg=bg, font=(FONT, 10), justify="left", anchor="w")
+        steps.pack(fill="x", pady=(0, px(14)))
+        page.wrap.append((steps, px(90)))
         act = tk.Frame(c.body, bg=bg)
         act.pack(fill="x")
         self.act_btn = RoundButton(act, "Активировать iPhone", self.start_activation, kind="primary")
@@ -4165,6 +4174,12 @@ function viewResult(v) {
   if (v.act) out.push(h("div", {class: "card accent", id: "actcard"},
     h("h3", {text: "iPhone не активирован (экран «Привет»)"}),
     h("p", {style: "margin:6px 0 14px", text: "Программа может активировать его по кабелю через сервер Apple — так же, как iTunes. Интернет берётся с компьютера, Wi‑Fi на телефоне не нужен. Если телефон привязан к чужому Apple ID, Apple откажет, и программа покажет блокировку активации."}),
+    h("div", {class: "note", style: "margin:0 0 14px; line-height:1.5"},
+      h("b", {text: "Порядок для залогового телефона:"}),
+      h("ol", {style: "margin:6px 0 0; padding-left:20px"},
+        h("li", {text: "Владелец выходит из iCloud на телефоне: Настройки → его имя вверху → «Выйти». Без этого Apple откажет в активации, и телефон останется заблокированным."}),
+        h("li", {text: "Нажмите «Активировать iPhone» — программа активирует его через сервер Apple."}),
+        h("li", {text: "Остальную настройку (язык, регион, Wi‑Fi) пройдите пальцами на самом телефоне — по кабелю это сделать нельзя, телефон «сам» её не проходит."}))),
     h("div", {class: "bar"}, h("button", {class: "btn btn-primary", disabled: S.busy, onclick: async () => { await api.activate(); pull(); }}, "Активировать iPhone"),
       note(v.act.note, v.act.tone))));
   for (const g of v.groups) out.push(h("div", {class: "card grp"},
