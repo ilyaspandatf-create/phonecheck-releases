@@ -63,7 +63,7 @@ IPHONE_STEP_TIMEOUT = 25
 IPHONE_TOTAL_TIMEOUT = 180
 ANDROID_TOTAL_TIMEOUT = 240
 LOG_FILE = Path(__file__).resolve().with_name("phonecheck_log.txt")
-VERSION = "2026.12.14"
+VERSION = "2026.12.15"
 # Папка с обновлениями в интернете (в ней version.json и phone_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/"
 
@@ -3709,6 +3709,1250 @@ class Scroll(tk.Frame):
             lab.configure(wraplength=max(px(200 if div < 3 else 80), int(w / div) - off))
 
 
+# >>> веб-окно: начало
+WEB_HTML = r"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>PhoneCheck</title>
+<style>
+:root{
+  --bg:#F5F6FA; --surface:#FFFFFF; --field:#F3F5F9; --line:#E4E7EE; --line-strong:#D5DAE4;
+  --text:#0F172A; --muted:#5B6678; --side:#0B1120; --side-2:#131B2E; --side-3:#1B2540; --side-line:#222D47;
+  --side-text:#E5EAF3; --side-muted:#8491AB;
+  --accent:#4F46E5; --accent-hover:#4338CA; --accent-press:#3730A3; --accent-soft:#EEF0FF; --accent-ring:rgba(79,70,229,.35);
+  --ok:#16A34A; --ok-text:#15803D; --ok-bg:#EDFBF2; --ok-line:#A7E3BD; --ok-tint:#D3F5DF;
+  --warn:#D97706; --warn-text:#B45309; --warn-bg:#FFF8EA; --warn-line:#F5D49A; --warn-tint:#FCE9C4;
+  --bad:#DC2626; --bad-text:#B91C1C; --bad-bg:#FEF3F3; --bad-line:#F5B5B5; --bad-tint:#FBD5D5;
+  --info:#64748B; --info-text:#475569; --info-bg:#F1F4F8; --info-line:#DCE2EA; --info-tint:#E3E8EF;
+  --r-sm:8px; --r:12px; --r-lg:16px; --t:140ms cubic-bezier(.2,.7,.3,1);
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --mono:"Cascadia Mono",Consolas,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:14px/1.45 var(--font);color:var(--text);background:var(--bg);font-variant-numeric:tabular-nums;
+  -webkit-font-smoothing:antialiased;user-select:none;cursor:default;overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+input{font:inherit;color:inherit}
+.sel{user-select:text;cursor:text}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.side :focus-visible{outline-color:#A5B4FC}
+.app{display:grid;grid-template-columns:264px 1fr;height:100%}
+
+/* ---------- боковая панель ---------- */
+.side{background:var(--side);color:var(--side-text);display:flex;flex-direction:column;padding:20px 16px 14px;min-height:0}
+.brand{display:flex;align-items:center;gap:12px;padding:4px 6px 20px}
+.brand-mark{width:40px;height:40px;border-radius:11px;background:var(--accent);display:grid;place-items:center;flex:none}
+.brand b{font-size:17px;font-weight:650;letter-spacing:-.01em;display:block;line-height:1.2}
+.brand span{font-size:12px;color:var(--side-muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border-radius:10px;
+  font-weight:600;white-space:nowrap;transition:background var(--t),border-color var(--t),color var(--t),transform var(--t),opacity var(--t)}
+.btn:active{transform:scale(.985)}
+.btn[disabled]{opacity:.55;pointer-events:none}
+.btn-primary{background:var(--accent);color:#fff}
+.btn-primary:hover{background:var(--accent-hover)}
+.btn-primary:active{background:var(--accent-press)}
+.btn-ghost{background:var(--surface);border:1px solid var(--line-strong);color:var(--text)}
+.btn-ghost:hover{background:var(--field);border-color:#C3CAD8}
+.btn-danger{background:var(--bad);color:#fff}
+.btn-danger:hover{background:#B91C1C}
+.btn-big{height:48px;font-size:15px;width:100%}
+.btn-side{width:100%;background:var(--side-2);border:1px solid var(--side-line);color:var(--side-text);margin-top:8px}
+.btn-side:hover{background:var(--side-3)}
+.side h6{margin:22px 8px 8px;font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--side-muted);text-transform:uppercase}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;align-items:center;gap:12px;height:40px;padding:0 10px;border-radius:9px;color:#B8C2D6;text-align:left;
+  transition:background var(--t),color var(--t);position:relative}
+.nav button:hover{background:var(--side-2);color:var(--side-text)}
+.nav button.on{background:var(--side-3);color:#fff;font-weight:600}
+.nav button.on::before{content:"";position:absolute;left:-16px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:#818CF8}
+.nav svg{width:18px;height:18px;flex:none;opacity:.85}
+.nav .lbl{flex:1}
+.badge{min-width:20px;height:20px;padding:0 6px;border-radius:10px;font-size:11px;font-weight:700;display:grid;place-items:center;color:#fff}
+.badge.ok{background:var(--ok)} .badge.warn{background:var(--warn)} .badge.bad{background:var(--bad)} .badge.info{background:var(--info)}
+.side-fill{flex:1;min-height:8px}
+.keys{border:1px solid var(--side-line);border-radius:12px;padding:12px 14px;font-size:12px;color:var(--side-muted);display:grid;
+  grid-template-columns:auto 1fr;gap:6px 12px;align-items:center}
+.keys kbd{font:600 11px var(--font);color:var(--side-text);background:var(--side-3);border-radius:5px;padding:2px 7px;text-align:center}
+@media (max-height:760px){.keys{display:none}}
+.foot{display:flex;align-items:center;gap:8px;padding:12px 6px 0;font-size:12.5px;color:var(--side-text)}
+.foot .ver{margin-left:auto;color:var(--side-muted);font-size:11.5px}
+.foot .st{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--info);flex:none;transition:background var(--t)}
+.dot.ok{background:#22C55E} .dot.warn{background:#F59E0B} .dot.bad{background:#EF4444}
+.dot.run{background:#F59E0B;animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+#upd{margin-bottom:10px}
+
+/* ---------- основная часть ---------- */
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.head{padding:28px 40px 16px}
+.head h1{margin:0;font-size:24px;font-weight:650;letter-spacing:-.02em;line-height:1.2}
+.head p{margin:4px 0 0;color:var(--muted)}
+.page{flex:1;min-height:0;overflow-y:auto;padding:4px 40px 32px;display:none;scrollbar-gutter:stable}
+.page.on{display:block;animation:fade 140ms ease-out}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.page::-webkit-scrollbar{width:12px}
+.page::-webkit-scrollbar-thumb,.tbl-wrap::-webkit-scrollbar-thumb{background:#CBD2DE;border-radius:8px;border:3px solid var(--bg)}
+.page::-webkit-scrollbar-thumb:hover{background:#AEB7C7}
+.col{max-width:1040px;display:flex;flex-direction:column;gap:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:22px 24px}
+.card.ok{background:var(--ok-bg);border-color:var(--ok-line)} .card.warn{background:var(--warn-bg);border-color:var(--warn-line)}
+.card.bad{background:var(--bad-bg);border-color:var(--bad-line)} .card.accent{background:var(--accent-soft);border-color:#DADDFB}
+.hero{display:flex;gap:16px;align-items:flex-start}
+.ico{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--accent-soft);color:var(--accent);
+  font-size:22px;font-weight:700}
+.ico.ok{background:var(--ok);color:#fff} .ico.warn{background:var(--warn);color:#fff} .ico.bad{background:var(--bad);color:#fff}
+.hero h2{margin:2px 0 0;font-size:19px;font-weight:650;letter-spacing:-.015em;line-height:1.25}
+.hero p{margin:3px 0 0;color:var(--muted)}
+.card.ok h2{color:var(--ok-text)} .card.warn h2{color:var(--warn-text)} .card.bad h2{color:var(--bad-text)}
+.card.ok .hero p,.card.warn .hero p,.card.bad .hero p{color:var(--text)}
+h3{margin:0;font-size:15px;font-weight:650;letter-spacing:-.01em}
+.cap{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin:20px 0 8px}
+.tiles{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:11px 12px;min-width:0}
+.tile small{display:block;color:var(--muted);font-size:12px}
+.tile b{display:block;font-weight:600;overflow-wrap:anywhere}
+.tile .mk{margin-bottom:8px}
+.tile.ok{border-color:var(--ok-line)} .tile.warn{border-color:var(--warn-line)} .tile.bad{border-color:var(--bad-line)}
+.tile.warn b{color:var(--warn-text)} .tile.bad b{color:var(--bad-text)} .tile.unk b{color:var(--info-text)}
+.mk{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none}
+.mk.ok{background:var(--ok-tint);color:var(--ok-text)} .mk.warn{background:var(--warn-tint);color:var(--warn-text)}
+.mk.bad{background:var(--bad-tint);color:var(--bad-text)} .mk.info,.mk.unk{background:var(--info-tint);color:var(--info-text)}
+.mk.num{background:var(--accent-soft);color:var(--accent-hover)}
+.card.warn .mk.num{background:#fff;color:var(--warn-text)}
+.hr{height:1px;background:var(--line);margin:18px 0 14px}
+.card.ok .hr{background:var(--ok-line)} .card.warn .hr{background:var(--warn-line)} .card.bad .hr{background:var(--bad-line)}
+.bar{display:flex;align-items:center;gap:10px}
+.grow{flex:1;min-width:0}
+
+.note{color:var(--muted)} .note.ok{color:var(--ok-text);font-weight:600} .note.warn{color:var(--warn-text);font-weight:600}
+.note.bad{color:var(--bad-text);font-weight:600}
+.steps{display:flex;flex-direction:column;gap:9px;margin:0;padding:0;list-style:none}
+.steps li{display:flex;gap:10px;align-items:flex-start}
+.steps li span:last-child{padding-top:2px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.chip{height:28px;padding:0 12px;border-radius:14px;display:inline-flex;align-items:center;font-size:13px;font-weight:600;
+  background:var(--surface);border:1px solid var(--line)}
+.chip.ok{color:var(--ok-text);border-color:var(--ok-line)} .chip.warn{color:var(--warn-text);border-color:var(--warn-line)}
+.chip.bad{color:var(--bad-text);border-color:var(--bad-line)} .chip.info{color:var(--info-text);border-color:var(--info-line)}
+.pill{height:24px;padding:0 10px;border-radius:12px;display:inline-flex;align-items:center;font-size:12px;font-weight:600}
+.pill.ok{background:var(--ok-bg);color:var(--ok-text)} .pill.warn{background:var(--warn-bg);color:var(--warn-text)}
+.pill.bad{background:var(--bad-bg);color:var(--bad-text)} .pill.info{background:var(--info-bg);color:var(--info-text)}
+.pill.dev{background:var(--accent-soft);color:var(--accent-hover)}
+.grp{padding:16px 24px 6px}
+.grp-h{display:flex;align-items:center;gap:10px;padding-bottom:10px}
+.row{display:grid;grid-template-columns:24px 250px 1fr;gap:12px;padding:10px 10px;margin:0 -10px;border-top:1px solid var(--line);align-items:start;border-radius:0}
+.row.bad{background:var(--bad-bg)}
+.row .k{color:var(--muted);padding-top:2px}
+.row .v{padding-top:2px;overflow-wrap:anywhere}
+.row .v.warn{color:var(--warn-text);font-weight:600} .row .v.bad{color:var(--bad-text);font-weight:600}
+.row .v small{display:block;color:var(--muted);font-weight:400;font-size:13.5px;margin-top:2px}
+.spin{width:26px;height:26px;border-radius:50%;border:3px solid #D9DCFA;border-top-color:var(--accent);animation:rot .8s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.stepchip{display:inline-block;background:var(--accent-soft);color:var(--accent-hover);font-weight:600;padding:5px 12px;border-radius:8px}
+.sk{border-radius:8px;background:linear-gradient(90deg,#ECEFF4 25%,#F6F7FA 45%,#ECEFF4 65%);background-size:300% 100%;animation:sh 1.4s linear infinite}
+@keyframes sh{from{background-position:100% 0}to{background-position:-50% 0}}
+
+/* ---------- ручные тесты ---------- */
+.prog{height:8px;border-radius:4px;background:var(--field);overflow:hidden;margin-top:14px}
+.prog i{display:block;height:100%;width:0;background:var(--accent);border-radius:4px;transition:width 180ms ease-out,background var(--t)}
+.big{font-size:26px;font-weight:650;letter-spacing:-.02em;line-height:1}
+.trow{display:grid;grid-template-columns:24px 1fr auto;gap:12px;align-items:center;padding:12px 10px;margin:0 -10px;border-top:1px solid var(--line);
+  transition:background var(--t)}
+.trow.bad{background:var(--bad-bg)}
+.trow b{font-weight:600;display:block}
+.trow small{color:var(--muted);font-size:13px;display:block;margin-top:1px}
+.seg{display:inline-flex;background:var(--field);border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
+.seg button{height:32px;min-width:84px;padding:0 12px;border-radius:7px;font-weight:600;font-size:13px;color:var(--muted);
+  transition:background var(--t),color var(--t)}
+.seg button:hover{background:#E8EBF2;color:var(--text)}
+.seg button.on.ok{background:var(--ok);color:#fff} .seg button.on.bad{background:var(--bad);color:#fff} .seg button.on.na{background:var(--info);color:#fff}
+.mk.todo{border:1.5px dashed #C3CAD8;background:none}
+
+/* ---------- поля, таблица ---------- */
+.field{display:block}
+.field span{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:6px}
+.inp{width:100%;height:44px;border-radius:10px;border:1px solid var(--line-strong);background:var(--surface);padding:0 14px;
+  transition:border-color var(--t),box-shadow var(--t);user-select:text;cursor:text}
+.inp:hover{border-color:#B9C1D0}
+.inp:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-ring);outline:none}
+.inp.mono{font-family:var(--mono);font-size:15px;letter-spacing:.02em}
+.inp.ok{border-color:var(--ok)} .inp.bad{border-color:var(--bad)}
+.hint{min-height:20px;font-size:12.5px;margin-top:5px;color:var(--muted)}
+.hint.ok{color:var(--ok-text)} .hint.bad{color:var(--bad-text)}
+.tbl-wrap{border:1px solid var(--line);border-radius:10px;overflow:auto;max-height:calc(100vh - 372px);min-height:150px;margin-top:14px}
+table{border-collapse:collapse;width:100%}
+th{position:sticky;top:0;background:var(--field);text-align:left;font-size:12px;font-weight:600;color:var(--muted);padding:9px 14px;
+  border-bottom:1px solid var(--line);z-index:1}
+td{padding:9px 14px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
+tr:last-child td{border-bottom:0}
+tbody tr{transition:background 80ms}
+tbody tr:hover{background:var(--field)}
+tbody tr.on{background:var(--accent-soft)}
+td.ok{color:var(--ok-text)} td.warn{color:var(--warn-text)} td.bad{color:var(--bad-text);font-weight:600}
+.empty{padding:44px 20px;text-align:center;color:var(--muted)}
+.empty b{display:block;color:var(--text);font-size:15px;margin-bottom:4px}
+
+/* ---------- окно подтверждения и подсказка ---------- */
+.veil{position:fixed;inset:0;background:rgba(11,17,32,.45);display:grid;place-items:center;z-index:20;animation:fade 120ms ease-out}
+.dlg{background:var(--surface);border-radius:var(--r-lg);padding:24px;width:460px;max-width:calc(100vw - 48px);box-shadow:0 24px 60px rgba(11,17,32,.28)}
+.dlg h3{font-size:17px;margin-bottom:8px}
+.dlg p{margin:0 0 20px;color:var(--muted);white-space:pre-line}
+.dlg .bar{justify-content:flex-end}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--side);color:#fff;padding:11px 18px;border-radius:10px;
+  font-weight:600;z-index:30;animation:fade 140ms ease-out;box-shadow:0 10px 30px rgba(11,17,32,.3);max-width:70vw}
+.toast.warn{background:var(--warn-text)} .toast.bad{background:var(--bad-text)} .toast.ok{background:var(--ok-text)}
+@media (prefers-reduced-motion:reduce){*{animation-duration:1ms!important;transition-duration:1ms!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.8"/><path d="M10.5 18h3"/></svg></div>
+      <div><b>PhoneCheck</b><span>проверка перед залогом</span></div>
+    </div>
+    <button class="btn btn-primary btn-big" id="go"><svg width="12" height="12" viewBox="0 0 12 12" fill="#fff"><path d="M2.5 1.2v9.6L10.5 6z"/></svg><span>Проверить телефон</span></button>
+    <button class="btn btn-side" id="save">Сохранить отчёт</button>
+    <h6>Разделы</h6>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-fill"></div>
+    <div id="upd"></div>
+    <div class="keys"><kbd>F5</kbd><span>проверить телефон</span><kbd>Ctrl + S</kbd><span>сохранить отчёт</span><kbd>Ctrl + 1…5</kbd><span>разделы</span></div>
+    <div class="foot"><i class="dot" id="dot"></i><span class="st" id="status">Готов к проверке</span><span class="ver" id="ver"></span></div>
+  </aside>
+  <main class="main">
+    <header class="head"><h1 id="title"></h1><p id="sub"></p></header>
+    <section class="page" id="p0"><div class="col" id="auto"></div></section>
+    <section class="page" id="p1"><div class="col" id="manual"></div></section>
+    <section class="page" id="p2"><div class="col" id="rfs"></div></section>
+    <section class="page" id="p3"><div class="col" id="journal"></div></section>
+    <section class="page" id="p4"><div class="col" id="license"></div></section>
+  </main>
+</div>
+<script>
+"use strict";
+/* Все данные с телефона попадают на страницу только как текст (textContent) — разметка из них не собирается. */
+const $ = id => document.getElementById(id);
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  if (props) for (const k in props) {
+    const v = props[k];
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "text") e.textContent = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat(3)) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+}
+const GLYPH = {ok: "✓", warn: "!", bad: "✕", info: "i", unk: "?"};
+const ICONS = [
+  '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.2l2.6 2.6 4.8-5.4"/>',
+  '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>',
+  '<path d="M9.5 4l-2 16M16.5 4l-2 16M4.5 9h16M3.5 15h16"/>',
+  '<rect x="4.5" y="3.5" width="15" height="17" rx="2.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/>',
+  '<circle cx="8.5" cy="14.5" r="4"/><path d="M11.5 11.5l8-8M16 7l2.5 2.5"/>'];
+let api, D, booted = false, S = null, cur = 0, vrev = -1, marks = [], jsel = -1, jtimer = 0, busyTimer = 0;
+
+/* ---------- мелочи ---------- */
+function toast(msg, tone) {
+  if (!msg) return;
+  document.querySelectorAll(".toast").forEach(t => t.remove());
+  const t = h("div", {class: "toast " + (tone || ""), role: "status", text: msg});
+  document.body.append(t);
+  setTimeout(() => t.remove(), 3600);
+}
+function dialog(title, text, okLabel, danger, cancelLabel) {
+  return new Promise(res => {
+    const prev = document.activeElement;
+    const done = v => { veil.remove(); document.removeEventListener("keydown", key, true); if (prev) prev.focus(); res(v); };
+    const no = cancelLabel === null ? null : h("button", {class: "btn btn-ghost", onclick: () => done(false)}, cancelLabel || "Нет");
+    const yes = h("button", {class: "btn " + (danger ? "btn-danger" : "btn-primary"), onclick: () => done(true)}, okLabel || "Да");
+    const veil = h("div", {class: "veil", onmousedown: e => { if (e.target === veil && no) done(false); }},
+      h("div", {class: "dlg", role: "dialog", "aria-modal": "true"}, h("h3", {text: title}), h("p", {text}), h("div", {class: "bar"}, no, yes)));
+    const key = e => {
+      if (e.key === "Escape") { e.preventDefault(); done(false); }
+      else if (e.key === "Tab") { e.preventDefault(); (document.activeElement === yes && no ? no : yes).focus(); }
+      e.stopPropagation();
+    };
+    document.addEventListener("keydown", key, true);
+    document.body.append(veil);
+    (no || yes).focus();   // по умолчанию — «Нет»
+  });
+}
+const mk = (tone, glyph) => h("span", {class: "mk " + tone, text: glyph == null ? GLYPH[tone] : glyph});
+const note = (text, tone) => h("div", {class: "note grow " + (tone || ""), text: text || ""});
+
+/* ---------- разделы ---------- */
+function selectTab(k) {
+  cur = k;
+  document.querySelectorAll(".page").forEach((p, i) => p.classList.toggle("on", i === k));
+  document.querySelectorAll("#nav button").forEach((b, i) => { b.classList.toggle("on", i === k); b.setAttribute("aria-current", i === k ? "page" : "false"); });
+  $("title").textContent = k === 2 ? "Проверка IMEI в базе РФС" : D.pages[k][0];
+  $("sub").textContent = D.pages[k][1];
+  if (k === 3) loadJournal();
+}
+function buildNav() {
+  $("nav").replaceChildren(...D.pages.map((p, i) => {
+    const b = h("button", {onclick: () => selectTab(i)}, h("span", {class: "lbl", text: p[0]}), h("span", {id: "b" + i}));
+    b.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + ICONS[i] + "</svg>");
+    return b;
+  }));
+}
+function setBadge(i, b) {
+  const el = $("b" + i);
+  el.className = b && b[0] ? "badge " + (b[1] || "info") : "";
+  el.textContent = b && b[0] ? b[0] : "";
+}
+
+/* ---------- автопроверка ---------- */
+async function start() { if (S && S.busy) return; selectTab(0); await api.start(); pull(); }
+function viewIdle() {
+  const hero = h("div", {class: "card"},
+    h("div", {class: "hero"}, h("div", {class: "ico"}, phoneSvg()),
+      h("div", null, h("h2", {text: "Подключите телефон кабелем"}),
+        h("p", {text: "Подойдёт iPhone или Android. Нажмите «Проверить телефон», когда кабель подключён."}))),
+    h("div", {class: "cap", text: "Что проверит программа"}),
+    h("div", {class: "tiles"}, D.checks.map(c => h("div", {class: "tile"}, h("b", {text: c[0]}), h("small", {text: c[1]})))),
+    h("div", {class: "hr"}),
+    h("div", {class: "bar"}, note("Проверка занимает 5–20 секунд. Экран телефона должен быть разблокирован."),
+      h("button", {class: "btn btn-primary", onclick: start}, "Проверить телефон")));
+  const how = h("div", {class: "two"}, D.howto.map(([name, steps, tip]) => h("div", {class: "card"},
+    h("h3", {text: name, style: "margin-bottom:12px"}),
+    h("ol", {class: "steps"}, steps.map((s, i) => h("li", null, mk("num", i + 1), h("span", {text: s})))),
+    tip ? h("p", {class: "note", style: "margin:12px 0 0;font-size:13px", text: tip}) : null)));
+  return [hero, how];
+}
+function phoneSvg() {
+  const s = h("span");
+  s.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.8"/><path d="M10.5 18h3"/></svg>';
+  return s.firstChild;
+}
+function viewBusy(v) {
+  const sk = (w, hgt) => h("div", {class: "sk", style: `width:${w};height:${hgt}px`});
+  return [h("div", {class: "card"},
+    h("div", {class: "hero"}, h("div", {class: "ico"}, h("div", {class: "spin"})),
+      h("div", null, h("h2", {text: "Идёт проверка…"}), h("p", {text: "Не отключайте телефон. Обычно 5–20 секунд."}),
+        h("div", {class: "bar", style: "margin-top:12px"}, h("span", {class: "stepchip", id: "step", text: S.status}),
+          h("span", {class: "note", id: "clock", text: "0 с"}))))),
+    h("div", {class: "card", "aria-hidden": "true"}, sk("38%", 18), h("div", {style: "height:16px"}),
+      [0, 1, 2, 3].map(() => h("div", {style: "display:grid;grid-template-columns:24px 220px 1fr;gap:12px;padding:10px 0"},
+        sk("24px", 24), sk("80%", 16), sk("60%", 16))))];
+}
+function tickClock() {
+  const c = $("clock");
+  if (c && S && S.view.kind === "busy") c.textContent = Math.max(0, Math.round(Date.now() / 1000 - S.view.t0)) + " с";
+}
+function viewProblem(v) {
+  const fixBtn = v.fix ? h("button", {class: "btn btn-primary", disabled: S.busy, onclick: async () => { await api.fix(); pull(); }},
+    v.fix === "apple" ? "Установить службу Apple" : "Установить драйвер Samsung") : null;
+  const keyBtn = v.need_key ? h("button", {class: "btn btn-primary", onclick: () => selectTab(4)}, "Ввести ключ →") : null;
+  const txt = v.note || (v.need_key ? "Ключ вводится один раз на этом компьютере." : v.fix ? "Займёт 1–2 минуты, потом проверка начнётся сама."
+    : "Исправьте и повторите проверку — кнопка справа или F5.");
+  return [h("div", {class: "card warn"},
+    h("div", {class: "hero"}, h("div", {class: "ico warn", text: "!"}), h("div", null, h("h2", {text: v.title}), h("p", {text: v.lead}))),
+    v.steps.length ? [h("div", {class: "hr"}), h("ol", {class: "steps"}, v.steps.map((s, i) => h("li", null, mk("num", i + 1), h("span", {text: s}))))] : null,
+    h("div", {class: "hr"}),
+    h("div", {class: "bar"}, note(txt, v.note_tone), keyBtn, fixBtn,
+      h("button", {class: "btn " + (fixBtn || keyBtn ? "btn-ghost" : "btn-primary"), disabled: S.busy, onclick: start}, "Проверить ещё раз")))];
+}
+function viewResult(v) {
+  const out = [];
+  out.push(h("div", {class: "card " + v.tone},
+    h("div", {class: "hero"}, h("div", {class: "ico " + v.tone, text: GLYPH[v.tone]}),
+      h("div", null, h("h2", {text: v.title}), h("p", {text: v.sub}),
+        h("div", {class: "chips"}, v.chips.map(c => h("span", {class: "chip " + c[1], text: c[0] + "  " + c[2]}))))),
+    v.tiles.length ? h("div", {class: "tiles", style: "margin-top:18px"}, v.tiles.map(t => h("div", {class: "tile " + t[1]},
+      mk(t[1]), h("small", {text: t[0]}), h("b", {text: t[2]})))) : null,
+    h("div", {class: "hr"}),
+    h("div", {class: "bar"}, h("b", {class: "grow sel", text: v.info || "Данные устройства — ниже"}),
+      v.has_imei ? h("button", {class: "btn btn-ghost", onclick: () => selectTab(2)}, "Проверить IMEI в РФС →") : null)));
+  if (v.act) out.push(h("div", {class: "card accent"},
+    h("h3", {text: "iPhone не активирован (экран «Привет»)"}),
+    h("p", {style: "margin:6px 0 14px", text: "Программа может активировать его по кабелю через сервер Apple — так же, как iTunes. Интернет берётся с компьютера, Wi‑Fi на телефоне не нужен. Если телефон привязан к чужому Apple ID, Apple откажет, и программа покажет блокировку активации."}),
+    h("div", {class: "bar"}, h("button", {class: "btn btn-primary", disabled: S.busy, onclick: async () => { await api.activate(); pull(); }}, "Активировать iPhone"),
+      note(v.act.note, v.act.tone))));
+  for (const g of v.groups) out.push(h("div", {class: "card grp"},
+    h("div", {class: "grp-h"}, h("h3", {text: g.name}), h("span", {class: "pill dev", text: g.dev}), h("span", {class: "grow"}),
+      g.pill ? h("span", {class: "pill " + g.pill[1], text: g.pill[0]}) : null),
+    g.rows.map(([st, k, val, unk]) => h("div", {class: "row" + (st === "bad" ? " bad" : "")},
+      mk(unk ? "unk" : st), h("div", {class: "k", text: k}),
+      unk ? h("div", {class: "v warn"}, "Не удалось узнать", h("small", {class: "sel", text: "Как проверить: " + val}))
+          : h("div", {class: "v sel " + (st === "bad" || st === "warn" ? st : ""), text: val})))));
+  const r = v.reset;
+  out.push(h("div", {class: "card" + (r.tone ? " " + r.tone : "")},
+    h("h3", {text: "Полный сброс телефона"}),
+    h("p", {class: "note", style: "margin:6px 0 14px", text: "Стирает с телефона все данные и настройки — вернуть их нельзя. Делайте только после того, как владелец вышел из iCloud / удалил аккаунт Google: блокировку аккаунта сброс не снимает. iPhone стирается по кабелю; на Android программа открывает экран сброса, подтвердить нужно на самом телефоне."}),
+    h("div", {class: "bar"}, r.devs.map(d => h("button", {class: "btn btn-ghost", disabled: S.busy, onclick: () => askReset(d)},
+      d === "iPhone" ? "Сбросить iPhone" : "Открыть сброс на Android")), note(r.note, r.tone))));
+  if (v.notes.length) out.push(h("div", {class: "card"}, h("h3", {text: "Примечания", style: "margin-bottom:8px"}),
+    v.notes.map(n => h("p", {class: "note sel", style: "margin:4px 0", text: n}))));
+  return out;
+}
+async function askReset(dev) {
+  const q = dev === "iPhone"
+    ? "Стереть с iPhone ВСЕ данные и настройки?\n\nВернуть их будет нельзя. Телефон перезагрузится и откроется на экране «Привет»."
+    : "Открыть на телефоне экран полного сброса?\n\nСброс стирает все данные, вернуть их будет нельзя. Подтвердить нужно будет на самом телефоне.";
+  if (!await dialog("Полный сброс", q, dev === "iPhone" ? "Да, стереть" : "Да, открыть", true)) return;
+  await api.reset(dev);
+  pull();
+}
+function renderAuto() {
+  const v = S.view, page = $("p0"), keep = page.scrollTop, same = page.dataset.kind === v.kind;
+  const kids = v.kind === "busy" ? viewBusy(v) : v.kind === "problem" ? viewProblem(v) : v.kind === "result" ? viewResult(v) : viewIdle();
+  $("auto").replaceChildren(...kids.flat());
+  page.dataset.kind = v.kind;
+  page.scrollTop = same ? keep : 0;
+  clearInterval(busyTimer);
+  if (v.kind === "busy") { tickClock(); busyTimer = setInterval(tickClock, 500); }
+  if (v.kind === "result") { $("i1").value = S.imeis[0]; $("i2").value = S.imeis[1]; imeiHint(1); imeiHint(2); }
+}
+
+/* ---------- ручные тесты ---------- */
+function buildManual() {
+  marks = D.tests.map(() => "");
+  const head = h("div", {class: "card"},
+    h("div", {class: "bar"}, h("div", {class: "grow"}, h("div", {class: "big", id: "mcount"}), h("div", {class: "note", id: "mtext", style: "margin-top:6px"})),
+      h("button", {class: "btn btn-ghost", onclick: nextTodo}, "К неотмеченному"),
+      h("button", {class: "btn btn-ghost", onclick: async () => {
+        if (marks.some(m => m) && await dialog("Сбросить отметки", "Все отметки ручных тестов будут сняты.", "Сбросить")) { marks = marks.map(() => ""); paintManual(); api.marks(marks); }
+      }}, "Сбросить отметки")),
+    h("div", {class: "prog"}, h("i", {id: "mbar"})));
+  const cards = [];
+  let n = 0;
+  const groups = D.groups.slice(), total = groups.reduce((a, g) => a + g[1], 0);
+  if (total < D.tests.length) groups.push(["Прочее", D.tests.length - total]);
+  for (const [name, cnt] of groups) {
+    const rows = [];
+    for (let j = 0; j < cnt && n < D.tests.length; j++, n++) {
+      const i = n, [title, how] = D.tests[i];
+      const seg = h("div", {class: "seg", role: "radiogroup", "aria-label": title},
+        [["ok", "Работает"], ["bad", "Брак"], ["na", "Нет"]].map(([val, lbl]) => h("button", {class: val, role: "radio", "data-v": val,
+          onclick: () => { marks[i] = marks[i] === val ? "" : val; paintManual(); api.marks(marks); },
+          onkeydown: e => {
+            if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+            const b = e.key === "ArrowRight" ? e.target.nextElementSibling : e.target.previousElementSibling;
+            if (b) { b.focus(); b.click(); }
+          }}, lbl)));
+      rows.push(h("div", {class: "trow", id: "t" + i}, h("span", {class: "mk todo", id: "tm" + i}), h("div", null, h("b", {text: title}), h("small", {text: how})), seg));
+    }
+    cards.push(h("div", {class: "card grp"}, h("div", {class: "grp-h"}, h("h3", {text: name}), h("span", {class: "grow"}), h("span", {class: "pill info", id: "g" + cards.length})), rows));
+  }
+  $("manual").replaceChildren(head, ...cards);
+  paintManual();
+}
+function paintManual() {
+  let done = 0;
+  const bad = [];
+  marks.forEach((m, i) => {
+    if (m) done++;
+    if (m === "bad") bad.push(D.tests[i][0]);
+    const row = $("t" + i), dot = $("tm" + i);
+    row.classList.toggle("bad", m === "bad");
+    dot.className = "mk " + (m === "ok" ? "ok" : m === "bad" ? "bad" : m === "na" ? "info" : "todo");
+    dot.textContent = m === "ok" ? "✓" : m === "bad" ? "✕" : m === "na" ? "—" : "";
+    row.querySelectorAll(".seg button").forEach(b => { const on = b.dataset.v === m; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); b.tabIndex = on || (!m && b.dataset.v === "ok") ? 0 : -1; });
+  });
+  $("mcount").textContent = done + " из " + marks.length;
+  $("mtext").textContent = bad.length ? "Брак: " + bad.join(", ") : done === marks.length ? "Все пункты отмечены. Сохраните отчёт — Ctrl+S." : "Отметьте каждый пункт после проверки руками.";
+  $("mtext").className = "note" + (bad.length ? " bad" : done === marks.length ? " ok" : "");
+  $("mbar").style.width = (100 * done / marks.length) + "%";
+  $("mbar").style.background = bad.length ? "var(--bad)" : done === marks.length ? "var(--ok)" : "var(--accent)";
+  document.querySelectorAll("#manual .card.grp").forEach((c, gi) => {
+    const rows = [...c.querySelectorAll(".trow")].map(r => marks[+r.id.slice(1)]);
+    const p = $("g" + gi), b = rows.filter(m => m === "bad").length, d = rows.filter(m => m).length;
+    p.className = "pill " + (b ? "bad" : d === rows.length ? "ok" : "info");
+    p.textContent = b ? "брак: " + b : d + " из " + rows.length;
+  });
+  setBadge(1, bad.length ? [String(bad.length), "bad"] : done === marks.length ? ["✓", "ok"] : done ? [done + "/" + marks.length, "info"] : null);
+}
+function nextTodo() {
+  const i = marks.findIndex(m => !m);
+  if (i < 0) return toast("Все пункты отмечены.", "ok");
+  const row = $("t" + i);
+  row.scrollIntoView({block: "center", behavior: "smooth"});
+  row.querySelector(".seg button").focus({preventScroll: true});
+}
+
+/* ---------- РФС ---------- */
+function luhn(d) {
+  let t = 0;
+  for (let i = 0; i < 14; i++) { let x = +d[i]; if (i % 2) { x *= 2; if (x > 9) x -= 9; } t += x; }
+  return (10 - t % 10) % 10 === +d[14];
+}
+function imeiHint(n) {
+  const inp = $("i" + n), hint = $("h" + n), d = inp.value.replace(/\D/g, "");
+  let txt = "", tone = "";
+  if (d.length === 15) { tone = luhn(d) ? "ok" : "bad"; txt = tone === "ok" ? "✓ Номер корректный" : "✕ Ошибка в номере (контрольная цифра)"; }
+  else if (d) txt = d.length + " из 15 цифр";
+  hint.textContent = txt; hint.className = "hint " + tone;
+  inp.classList.toggle("ok", tone === "ok"); inp.classList.toggle("bad", tone === "bad");
+}
+function buildRfs() {
+  const fld = (n, label) => h("label", {class: "field"}, h("span", {text: label}),
+    h("input", {class: "inp mono", id: "i" + n, inputmode: "numeric", maxlength: "20", placeholder: "15 цифр", spellcheck: "false",
+      oninput: () => imeiHint(n), onkeydown: e => { if (e.key === "Enter") openRfs(); }}), h("div", {class: "hint", id: "h" + n}));
+  $("rfs").replaceChildren(h("div", {class: "card"},
+    h("div", {class: "hero"}, h("div", {class: "ico", text: "#"}), h("div", null, h("h2", {text: "IMEI для проверки"}),
+      h("p", {text: "После автопроверки номера подставляются сами. Если телефон их не отдал — наберите на нём *#06# и впишите вручную."}))),
+    h("div", {class: "two", style: "margin-top:20px"}, fld(1, "IMEI 1"), fld(2, "IMEI 2 (если есть)")),
+    h("div", {class: "hr"}),
+    h("div", {class: "bar"}, h("div", {class: "note grow", id: "rnote", text: "Капчу «Я не робот» на сайте отмечает человек."}),
+      h("button", {class: "btn btn-primary", id: "rbtn", onclick: openRfs}, "Открыть сайт РФС"))),
+    h("div", {class: "card"}, h("h3", {text: "Как проверить", style: "margin-bottom:12px"}),
+      h("ol", {class: "steps"}, D.rfs_steps.map((s, i) => h("li", null, mk("num", i + 1), h("span", {text: s}))))));
+}
+async function openRfs() {
+  const b = $("rbtn");
+  b.disabled = true; $("rnote").className = "note grow"; $("rnote").textContent = "Открываю сайт РФС…";
+  const [msg, tone] = await api.rfs($("i1").value, $("i2").value);
+  b.disabled = false; $("rnote").textContent = msg; $("rnote").className = "note grow " + tone;
+}
+
+/* ---------- журнал ---------- */
+function buildJournal() {
+  $("journal").replaceChildren(h("div", {class: "card"},
+    h("div", {class: "bar"}, h("input", {class: "inp grow", id: "jq", placeholder: "Поиск: IMEI, модель, серийный номер или дата", spellcheck: "false",
+      oninput: () => { clearTimeout(jtimer); jtimer = setTimeout(loadJournal, 160); }}),
+      h("button", {class: "btn btn-ghost", onclick: () => jOpen()}, "Открыть отчёт"),
+      h("button", {class: "btn btn-ghost", onclick: async () => { const [m, t] = await api.journal_export(); jNote(m, t); }}, "Выгрузить в Excel")),
+    h("div", {class: "note", id: "jsub", style: "margin-top:12px"}),
+    h("div", {class: "tbl-wrap", id: "jwrap", tabindex: "0", onkeydown: jKey}),
+    h("div", {class: "note", id: "jnote", style: "margin-top:12px;min-height:20px"})));
+}
+function jNote(m, t) { $("jnote").textContent = m || ""; $("jnote").className = "note " + (t || ""); }
+async function loadJournal() {
+  const q = $("jq").value, r = await api.journal(q);
+  if (q !== $("jq").value) return;   // пока ждали ответ, запрос изменили
+  $("jsub").textContent = r.text;
+  jsel = -1;
+  if (!r.rows.length) {
+    $("jwrap").replaceChildren(h("div", {class: "empty"}, h("b", {text: r.total ? "Ничего не найдено" : "Журнал пока пуст"}),
+      r.total ? "Попробуйте часть IMEI, модель или дату." : "Первая запись появится после проверки телефона."));
+    return;
+  }
+  const body = h("tbody", null, r.rows.map((x, i) => h("tr", {"data-i": i, onclick: () => jPick(i), ondblclick: () => jOpen(i)},
+    h("td", {text: x[0]}), h("td", {text: x[1]}), h("td", {class: "sel", style: "font-family:var(--mono);font-size:13px", text: x[2]}), h("td", {class: x[4], text: x[3]}))));
+  $("jwrap").replaceChildren(h("table", null, h("thead", null, h("tr", null, ["Дата", "Телефон", "IMEI / серийный номер", "Итог"].map(t => h("th", {text: t})))), body));
+}
+function jPick(i) {
+  const rows = $("jwrap").querySelectorAll("tbody tr");
+  if (!rows.length) return;
+  jsel = Math.max(0, Math.min(rows.length - 1, i));
+  rows.forEach((r, k) => r.classList.toggle("on", k === jsel));
+  rows[jsel].scrollIntoView({block: "nearest"});
+}
+function jKey(e) {
+  if (e.key === "ArrowDown") { e.preventDefault(); jPick(jsel + 1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); jPick(jsel - 1); }
+  else if (e.key === "Enter") jOpen();
+}
+async function jOpen(i) { const [m, t] = await api.journal_open(i == null ? jsel : i); jNote(m, t); }
+
+/* ---------- лицензия ---------- */
+function renderLicense(msg, tone) {
+  const s = S.lic, t = s.kind === "license" ? "ok" : s.ok ? "warn" : "bad", keep = $("lkey") ? $("lkey").value : "";
+  $("license").replaceChildren(h("div", {class: "card " + t},
+    h("div", {class: "hero"}, h("div", {class: "ico " + t, text: GLYPH[t]}), h("div", null, h("h2", {text: s.title}), h("p", {text: s.text}))),
+    h("div", {class: "tiles", style: "margin-top:18px"}, [["Версия программы", D.version], ["Лицензия выдана", s.name || "пробный период"],
+      ["Действует до", s.until], ["Код этого компьютера", D.machine]].map(([a, b]) => h("div", {class: "tile " + t}, h("small", {text: a}), h("b", {class: "sel", text: b}))))),
+    h("div", {class: "card"}, h("h3", {text: "Лицензионный ключ"}),
+      h("p", {class: "note", style: "margin:6px 0 14px", text: "Ключ выдаётся на этот компьютер. Сообщите продавцу код компьютера, получите ключ, вставьте его сюда и нажмите «Активировать»." + (D.seller ? " Продавец: " + D.seller + "." : "")}),
+      h("input", {class: "inp mono", id: "lkey", placeholder: "PC1-…", spellcheck: "false", value: keep, onkeydown: e => { if (e.key === "Enter") lAct(); }}),
+      h("div", {class: "hr"}),
+      h("div", {class: "bar"}, h("div", {class: "note grow " + (tone || ""), id: "lnote", text: msg || ""}),
+        h("button", {class: "btn btn-ghost", onclick: async () => { const [m, t2] = await api.license_copy(); lSay(m, t2); }}, "Скопировать код"),
+        h("button", {class: "btn btn-ghost", onclick: async () => { const k = await api.license_paste(); if (k) { $("lkey").value = k; lSay("Ключ вставлен. Нажмите «Активировать»."); } else lSay("В буфере обмена нет текста. Сначала скопируйте ключ.", "warn"); }}, "Вставить из буфера"),
+        h("button", {class: "btn btn-primary", onclick: lAct}, "Активировать"))));
+}
+function lSay(m, t) { $("lnote").textContent = m; $("lnote").className = "note grow " + (t || ""); }
+async function lAct() {
+  const [m, t] = await api.license_activate($("lkey").value);
+  if (t === "ok") { $("lkey").value = ""; S = await api.poll(-1); render(); renderLicense(m, t); } else lSay(m, t);
+}
+
+/* ---------- общее состояние ---------- */
+let licKey = "";
+function render() {
+  $("status").textContent = S.status; $("status").title = S.status;
+  $("dot").className = "dot " + S.dot;
+  const go = $("go");
+  go.disabled = S.busy; go.lastElementChild.textContent = S.busy ? "Проверяю…" : "Проверить телефон";
+  setBadge(0, S.badge); setBadge(4, S.lic_badge);
+  if (S.vrev !== vrev) { vrev = S.vrev; renderAuto(); }
+  else if (S.view.kind === "busy" && $("step")) $("step").textContent = S.status;
+  const lk = JSON.stringify(S.lic);
+  if (lk !== licKey) { licKey = lk; renderLicense(); }
+  const u = $("upd");
+  if (S.upd && !u.firstChild) u.append(h("button", {class: "btn btn-primary", style: "width:100%", id: "ubtn", title: S.upd.notes || "", onclick: doUpdate}, "Обновить до " + S.upd.ver));
+}
+async function doUpdate() {
+  const b = $("ubtn");
+  if (S.busy) return toast("Дождитесь конца проверки.", "warn");
+  b.disabled = true; b.textContent = "Скачиваю обновление…";
+  const [err, tone] = await api.update();
+  if (tone !== "ok") { b.disabled = false; b.textContent = "Обновить до " + S.upd.ver; return dialog("Обновление", err, "Понятно", false, null); }
+  await dialog("Обновление", "Установлена версия " + S.upd.ver + ". Программа перезапустится." + (S.upd.notes ? "\n\nЧто нового: " + S.upd.notes : ""), "Перезапустить", false, null);
+  api.restart();
+}
+async function pull() {
+  try { const s = await api.poll(S ? S.rev : -1); if (s) { S = s; render(); } } catch (e) {}
+}
+async function loop() { await pull(); setTimeout(loop, S && S.busy ? 150 : 400); }
+async function save() {
+  const [m, t] = await api.save_report();
+  toast(m, t);
+  if (t === "ok" && cur === 3) loadJournal();
+}
+document.addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (e.key === "F5" || (e.ctrlKey && k === "r")) { e.preventDefault(); if (e.key === "F5") start(); }
+  else if (e.ctrlKey && (k === "s" || k === "ы")) { e.preventDefault(); save(); }
+  else if (e.ctrlKey && e.key >= "1" && e.key <= "5") { e.preventDefault(); selectTab(+e.key - 1); }
+  else if (e.ctrlKey && (k === "p" || k === "f" || k === "g" || k === "u")) e.preventDefault();
+});
+document.addEventListener("contextmenu", e => { if (!e.target.closest("input,.sel")) e.preventDefault(); });
+async function boot() {
+  if (booted) return;
+  booted = true;
+  api = window.pywebview.api;
+  D = await api.init();
+  S = D.state;
+  $("ver").textContent = "v" + D.version;
+  $("go").onclick = start; $("save").onclick = save;
+  buildNav(); buildManual(); buildRfs(); buildJournal();
+  render(); selectTab(0); loop();
+}
+if (window.pywebview && window.pywebview.api && window.pywebview.api.init) boot();
+window.addEventListener("pywebviewready", boot);
+</script>
+</body>
+</html>
+"""
+
+
+# ------------------------------------------------------------ веб-окно ---
+# Новое окно программы: страница WEB_HTML внутри pywebview (WebView2). Здесь — только логика без tkinter:
+# страница раз в 0,15–0,4 с спрашивает poll() и рисует состояние. Если pywebview или WebView2 на компьютере
+# нет, программа открывается в прежнем окне tkinter (класс App) — оно оставлено как запасное.
+def web_available():
+    if not IS_WIN:
+        return False   # на Mac веб-окно не проверялось — там остаётся окно tkinter
+    try:
+        import importlib.util
+        if not (importlib.util.find_spec("webview") and importlib.util.find_spec("clr")):
+            return False
+        import winreg
+        key = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+        for root, path in ((winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\" + key),
+                           (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\" + key),
+                           (winreg.HKEY_CURRENT_USER, "SOFTWARE\\" + key)):
+            try:
+                with winreg.OpenKey(root, path) as k:
+                    if winreg.QueryValueEx(k, "pv")[0] not in ("", "0.0.0.0"):
+                        return True
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return False
+
+
+def _clip_get():
+    """Текст из буфера обмена Windows без tkinter."""
+    import ctypes
+    u, k = ctypes.windll.user32, ctypes.windll.kernel32
+    u.GetClipboardData.restype = ctypes.c_void_p
+    k.GlobalLock.restype = ctypes.c_void_p
+    k.GlobalLock.argtypes = k.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    for _ in range(10):   # буфер на миг занят другой программой — пробуем ещё
+        if u.OpenClipboard(0):
+            break
+        time.sleep(0.05)
+    else:
+        return ""
+    try:
+        h = u.GetClipboardData(13)   # CF_UNICODETEXT
+        if not h:
+            return ""
+        p = k.GlobalLock(h)
+        try:
+            return ctypes.wstring_at(p) if p else ""
+        finally:
+            k.GlobalUnlock(h)
+    finally:
+        u.CloseClipboard()
+
+
+class WebApp:
+    """Состояние и действия окна. Открытые методы (без «_») вызывает страница; остальное — внутреннее.
+    Все поля начинаются с «_»: pywebview показывает странице всё, что названо без подчёркивания."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._rev = 0            # номер состояния: страница перерисовывается, когда он вырос
+        self._vrev = 0           # номер экрана автопроверки (его перестраиваем отдельно — он тяжёлый)
+        self._busy = False
+        self._status = "Готов к проверке"
+        self._dot = INFO
+        self._badge = ["", ""]
+        self._view = {"kind": "idle"}
+        self._imeis = ["", ""]
+        self._report = []
+        self._entry = None
+        self._verdict = ""
+        self._marks = [""] * len(MANUAL_TESTS)
+        self._lic = license_state()
+        self._upd = None
+        self._shown = []
+        self._window = None
+        self._ready = False
+        self._t0 = None
+        threading.Thread(target=self._background, daemon=True).start()
+
+    # ---------- внутреннее ----------
+    def _background(self):
+        try:
+            info = check_update()
+            if info:
+                with self._lock:
+                    self._upd = {"ver": info[0], "sha": info[1], "notes": info[2]}
+                    self._rev += 1
+        except Exception:
+            pass
+        App._preload()
+
+    def _set(self, view=None, **kw):
+        with self._lock:
+            for k, v in kw.items():
+                setattr(self, "_" + k, v)
+            if view is not None:
+                self._view = view
+                self._vrev += 1
+            self._rev += 1
+
+    def _touch(self):   # экран автопроверки изменён на месте (заметка под кнопкой и т.п.)
+        with self._lock:
+            self._vrev += 1
+            self._rev += 1
+
+    def _trace(self, msg):
+        try:
+            if not self._t0 or msg == "Ищу iPhone…":
+                self._t0 = time.time()
+            with open(LOG_FILE, "w" if msg == "Ищу iPhone…" else "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%H:%M:%S')} +{time.time() - self._t0:5.1f}s  {msg}\n")
+        except Exception:
+            pass
+
+    def _log(self, msg):
+        self._trace(msg)
+        self._set(status=msg)
+
+    def _lic_badge(self):
+        s = self._lic
+        if not s["ok"]:
+            return ["!", BAD]
+        if s["kind"] == "trial" or (s["days"] is not None and s["days"] <= 30):
+            return [f"{s['days']} дн.", WARN]
+        return ["", ""]
+
+    def _problem(self, title, lines, dot=WARN):
+        parts = []
+        for ln in lines:
+            parts += re.split(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z«])", ln)
+        txt = " ".join(lines)
+        fix = "" if not IS_WIN else "apple" if APPLE_MARK in txt else "samsung" if SAMSUNG_MARK in txt else ""
+        self._verdict = title
+        self._set(view={"kind": "problem", "title": title, "lead": parts[0] if parts else "", "steps": parts[1:],
+                        "fix": fix, "need_key": LICENSE_MARK in txt, "note": "", "note_tone": ""},
+                  dot=dot, badge=["", ""])
+
+    def _state(self):
+        with self._lock:
+            return json.loads(json.dumps({
+                "rev": self._rev, "vrev": self._vrev, "busy": self._busy, "status": self._status, "dot": self._dot,
+                "badge": self._badge, "view": self._view, "imeis": self._imeis, "lic": self._lic,
+                "lic_badge": self._lic_badge(),
+                "upd": {"ver": self._upd["ver"], "notes": self._upd["notes"]} if self._upd else None}, default=str))
+
+    def _save_dialog(self, name, kinds):
+        import webview
+        mode = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or webview.SAVE_DIALOG
+        res = self._window.create_file_dialog(mode, save_filename=name, file_types=kinds)
+        if isinstance(res, (list, tuple)):
+            res = res[0] if res else ""
+        return str(res or "")
+
+    # ---------- вызывает страница ----------
+    def init(self):
+        self._ready = True
+        return {"version": VERSION, "machine": machine_code(), "seller": SELLER, "unk": UNK, "howto": HOWTO,
+                "checks": CHECKS, "tests": MANUAL_TESTS, "groups": MANUAL_GROUPS, "rfs_steps": RFS_STEPS,
+                "pages": [[p[1], p[2]] for p in PAGES], "state": self._state()}
+
+    def poll(self, rev):
+        return None if rev == self._rev else self._state()
+
+    def marks(self, marks):
+        if isinstance(marks, list) and len(marks) == len(MANUAL_TESTS):
+            self._marks = [m if m in ("ok", "bad", "na") else "" for m in marks]
+        return True
+
+    def start(self):
+        with self._lock:
+            if self._busy:
+                return False
+            self._lic = license_state()
+            if not self._lic["ok"]:   # пробный период или срок ключа закончился
+                self._problem(self._lic["title"], [self._lic["text"]])
+                return False
+            self._report, self._entry, self._verdict = [], None, ""
+            self._set(view={"kind": "busy", "t0": time.time()}, busy=True, dot="run", status="Ищу телефон…",
+                      badge=["", ""])
+        threading.Thread(target=self._worker, daemon=True).start()
+        return True
+
+    def _worker(self):
+        results, notes = [], []
+        try:
+            self._log("Ищу iPhone…")
+            try:
+                ios = run_limited(lambda: check_iphone(self._log), IPHONE_TOTAL_TIMEOUT + 30)
+            except TimeoutError:
+                ios = [(WARN, "iPhone: ошибка", "iPhone не ответил за 3 минуты. Разблокируйте экран, "
+                                                 "переподключите кабель и повторите проверку.")]
+            except Exception as e:
+                ios = [(INFO, "NOTE", f"Проверка iPhone не удалась: {e}")]
+            if ios and ios[0][1] == "NOTE":
+                notes.append((WARN, "iPhone", ios[0][2]))
+            elif ios:
+                results.append(("iPhone", ios))
+            self._log("Ищу Android…")
+            try:
+                adb = find_adb() or download_adb(self._log)
+                rows = run_limited(lambda: check_android(adb, self._log), ANDROID_TOTAL_TIMEOUT)
+                if rows and rows[0][1] == "NOTE":   # телефон есть, но проверить нельзя
+                    notes.append((WARN, "Android", rows[0][2]))
+                elif rows:
+                    results.append(("Android", rows))
+            except (subprocess.TimeoutExpired, TimeoutError):
+                notes.append((WARN, "Android", "Телефон долго не отвечает — переподключите кабель и повторите."))
+            except Exception as e:
+                notes.append((WARN, "Android", f"Не удалось запустить ADB: {e}"))
+        except Exception as e:
+            notes.append((WARN, "Проверка", f"Ошибка: {e}"))
+        self._trace(f"Готово: найдено {len(results)}, замечаний {len(notes)}")
+        try:
+            self._show(results, notes)
+        except Exception as e:   # ошибка разбора не должна оставить окно в «Проверяю…»
+            self._trace(f"Ошибка окна: {e.__class__.__name__}: {e}")
+            self._problem("Не удалось показать результат", [f"Ошибка программы: {e.__class__.__name__}: {e}. "
+                                                            "Повторите проверку."])
+        finally:
+            self._set(busy=False)
+
+    def _show(self, results, notes):
+        self._status = datetime.now().strftime("Проверено в %H:%M")
+        if not results:
+            ask = [n for n in notes if re.search(r"Разрешить|Доверять|Разблокируйте", n[2])]
+            dbg = [n for n in notes if "Отладка по USB» выключена" in n[2]]
+            if any(SAMSUNG_MARK in n[2] for n in notes):   # нет драйвера на компьютере
+                title, lines = "Установите драйвер Samsung", [v for _, _, v in notes if SAMSUNG_MARK in v]
+            elif dbg:    # Windows видит телефон, а отладка выключена
+                title, lines = "Включите «Отладку по USB» на телефоне", [v for _, _, v in dbg]
+            elif ask:    # телефон найден, но ждёт действия на экране
+                title, lines = "Подтвердите доступ на телефоне", [v for _, _, v in ask]
+            elif notes:  # проверка не смогла запуститься
+                title, lines = "Не удалось проверить телефон", [f"{k}: {v}" for _, k, v in notes]
+            else:
+                title = "Телефон не найден"
+                lines = ["Проверьте кабель, разблокируйте экран и подтвердите доступ на телефоне."]
+            self._problem(title, lines)
+            return
+
+        all_rows = [r for _, rows in results for r in rows]
+        found = [v for _, k, v in all_rows if k in ("IMEI", "IMEI 2") and re.fullmatch(r"\d{15}", v)]
+        n_bad = sum(1 for r in all_rows if r[0] == BAD)
+        n_unk = sum(1 for r in all_rows if r[0] == WARN and r[2].startswith(UNK))   # не узнали — проверить руками
+        n_warn = sum(1 for r in all_rows if r[0] == WARN) - n_unk
+        n_ok = sum(1 for r in all_rows if r[0] == OK)
+        if n_bad:
+            kind, title, sub = BAD, "Есть блокировка или серьёзная проблема", "Не принимать без проверки старшим"
+        elif n_warn:
+            kind, title, sub = WARN, "Есть замечания", "Проверьте отмеченные пункты вручную"
+        elif n_unk:
+            kind, title, sub = WARN, "Проверка неполная", "Часть данных телефон не отдал — проверьте пункты со знаком «?»"
+        else:
+            kind, title, sub = OK, "Блокировок не обнаружено", "Пройдите ручные тесты — второй раздел слева"
+        self._verdict = title
+        n_flag = n_bad or n_warn or n_unk
+        chips = [[n, k, lbl] for n, k, lbl in ((n_bad, BAD, plural(n_bad, "проблема", "проблемы", "проблем")),
+                                              (n_warn, WARN, "внимание"), (n_unk, INFO, "проверить вручную"),
+                                              (n_ok, OK, "в норме")) if n]   # нулевые счётчики не показываем
+        tiles = []
+        for name, words in TILES:
+            hit = [r for r in all_rows if any(w in (r[1].lower() + " ") for w in words)]
+            if not hit:
+                continue
+            if any(r[0] == BAD for r in hit):
+                tiles.append([name, BAD, "Проблема"])
+            elif any(r[0] == WARN and not r[2].startswith(UNK) for r in hit):
+                tiles.append([name, WARN, "Внимание"])
+            elif any(r[0] == WARN for r in hit):
+                tiles.append([name, "unk", "Нет данных"])
+            else:
+                tiles.append([name, OK, "В норме"])
+        dev = next((val for _, k, val in all_rows if k == "Устройство"), "")
+        osv = next((f"{k} {val}" for _, k, val in all_rows if k in ("iOS", "Android")), "")
+        info = " · ".join(x for x in (dev, osv, f"IMEI {found[0]}" if found else "") if x)
+
+        groups = []
+        for dev_name, rows in results:
+            self._report.append(f"=== {dev_name} ===")
+            by = {}
+            for r in rows:
+                by.setdefault(App._group(r[1]), []).append(r)
+                self._report.append(f"[{ICONS[r[0]]}] {r[1]}: {r[2]}")
+            for gname in ("Блокировки, MDM и вмешательство", "Ремонт и детали", "Батарея и зарядка", "Устройство"):
+                items = by.get(gname)
+                if not items:
+                    continue
+                pill = None
+                if gname != "Устройство":
+                    items = sorted(items, key=lambda r: SEVERITY[r[0]])
+                    gb = sum(r[0] == BAD for r in items)
+                    gu = sum(r[0] == WARN and r[2].startswith(UNK) for r in items)
+                    gw = sum(r[0] == WARN for r in items) - gu
+                    pill = ([f"{gb} {plural(gb, 'проблема', 'проблемы', 'проблем')}", BAD] if gb else
+                            [f"{gw} внимание", WARN] if gw else [f"{gu} проверить вручную", INFO] if gu else
+                            ["всё в норме", OK])
+                groups.append({"name": gname, "dev": dev_name, "pill": pill,
+                               "rows": [[st, k, v[len(UNK):] if v.startswith(UNK) else v, v.startswith(UNK)]
+                                        for st, k, v in items]})
+
+        seen = self._journal_record(results, all_rows, found, dev, osv, kind, title, (n_bad, n_warn, n_unk))
+        notes = [f"{k}: {v}" for _, k, v in notes] + ([f"Журнал: {seen}"] if seen else [])
+        act = any(k == "Активация" and st == WARN and not v.startswith(UNK) for st, k, v in all_rows)
+        self._set(view={"kind": "result", "tone": kind, "title": title, "sub": sub, "chips": chips, "tiles": tiles,
+                        "info": info, "has_imei": bool(found), "groups": groups, "notes": notes,
+                        "act": {"note": "", "tone": ""} if act else None,
+                        "reset": {"devs": [d for d, _ in results], "note": "", "tone": ""}},
+                  dot=kind, badge=[str(n_flag) if n_flag else "✓", kind],
+                  imeis=[found[0] if found else "", found[1] if len(found) > 1 else ""])
+
+    # ---------- журнал и отчёт ----------
+    def _manual_report(self):
+        names = {"ok": "✔ Работает", "bad": "✖ БРАК", "na": "— нет/не проверялось", "": "не отмечено"}
+        lines = ["", "=== Ручные тесты ==="]
+        lines += [f"{names[m]:<22} {t[0]}" for t, m in zip(MANUAL_TESTS, self._marks)]
+        bad = [t[0] for t, m in zip(MANUAL_TESTS, self._marks) if m == "bad"]
+        if bad:
+            lines.append("НЕИСПРАВНО: " + ", ".join(bad))
+        return lines
+
+    def _report_lines(self):
+        head = [f"Проверка телефона — {datetime.now():%d.%m.%Y %H:%M}",
+                f"Итог автопроверки: {self._verdict or 'не выполнялась'}",
+                f"IMEI: {self._imeis[0]} {self._imeis[1]}".strip(), ""]
+        return head + self._report + self._manual_report()
+
+    def _write_report(self):
+        f = App._report_file(self._entry) if self._entry else None
+        if not f:
+            return
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("\n".join(self._report_lines()), encoding="utf-8")
+        except OSError as e:
+            self._trace(f"Отчёт в папку reports не записан: {e}")
+
+    def _journal_record(self, results, all_rows, imeis, dev, osv, kind, verdict, counts):
+        now = datetime.now()
+        serial = next((v for _, k, v in all_rows if k == "Серийный номер" and not v.startswith(UNK)), "")
+        rows = journal_load()
+        prev = journal_seen(rows, imeis, serial)
+        ident = re.sub(r"[^\w-]", "", imeis[0] if imeis else serial)[:24] or "bez-nomera"
+        entry = {"t": now.isoformat(timespec="seconds"), "type": " + ".join(d for d, _ in results),
+                 "dev": dev.strip(), "os": osv, "imei": list(imeis), "serial": serial, "verdict": verdict,
+                 "kind": kind, "bad": counts[0], "warn": counts[1], "unk": counts[2], "manual_bad": [],
+                 "report": f"reports/{now:%Y-%m}/{now:%Y-%m-%d_%H-%M-%S}_{ident}.txt"}
+        again = False
+        if prev and prev[-1] is rows[-1]:
+            try:
+                again = (now - datetime.fromisoformat(str(rows[-1].get("t")))).total_seconds() < 900
+            except ValueError:
+                pass
+        if again:   # тот же телефон проверили повторно подряд — обновляем строку, а не добавляем новую
+            if App._report_file(rows[-1]):
+                entry["report"] = rows[-1]["report"]
+            rows[-1] = entry
+            journal_save(rows)
+            prev = prev[:-1]
+        else:
+            journal_add(entry)
+        self._entry = entry
+        self._imeis = [imeis[0] if imeis else "", imeis[1] if len(imeis) > 1 else ""]
+        self._write_report()
+        if not prev:
+            return ""
+        try:
+            when = f"{datetime.fromisoformat(str(prev[-1].get('t'))):%d.%m.%Y в %H:%M}"
+        except ValueError:
+            when = "раньше"
+        n = len(prev)
+        return (f"этот телефон уже проверяли {n} {plural(n, 'раз', 'раза', 'раз')}, последний — {when}, "
+                f"итог «{prev[-1].get('verdict', '')}». Все проверки — в разделе «Журнал».")
+
+    def journal(self, q=""):
+        rows = journal_load()
+        q = str(q or "").strip().lower()
+        shown, out = [], []
+        for e in reversed(rows):
+            t = str(e.get("t", ""))
+            try:
+                t = f"{datetime.fromisoformat(t):%d.%m.%Y %H:%M}"
+            except ValueError:
+                pass
+            hay = " ".join([t, str(e.get("dev", "")), str(e.get("serial", "")), str(e.get("verdict", "")),
+                            str(e.get("type", ""))] + e["imei"]).lower()
+            if q and q not in hay:
+                continue
+            shown.append(e)
+            if len(shown) <= 500:   # в окне — последние 500, в выгрузке — все найденные
+                kind = e.get("kind")
+                out.append([t, str(e.get("dev", "")) or str(e.get("type", "")),
+                            " / ".join(e["imei"]) or str(e.get("serial", "")) or "—", str(e.get("verdict", "")),
+                            kind if kind in (OK, WARN, BAD) else ""])
+        self._shown = shown
+        n = len(shown)
+        if not rows:
+            txt = "Каждая проверка телефона записывается сюда сама — сохранять ничего не нужно."
+        elif q:
+            txt = f"Найдено: {n} из {len(rows)}." + ("" if n else " Проверьте номер — можно ввести часть IMEI.")
+        else:
+            txt = (f"Всего проверок: {len(rows)}." + (" Показаны последние 500 — для остальных пользуйтесь поиском."
+                                                      if n > 500 else ""))
+        return {"rows": out, "text": txt, "total": len(rows)}
+
+    def journal_open(self, i):
+        try:
+            e = self._shown[int(i)]
+        except (IndexError, ValueError, TypeError):
+            return ["Сначала выберите строку в таблице.", WARN]
+        f = App._report_file(e)
+        if not f or not f.exists():
+            return ["Файл отчёта этой проверки не найден — его удалили или перенесли программу без папки reports.",
+                    WARN]
+        try:
+            if IS_WIN:
+                os.startfile(str(f))
+            else:
+                subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(f)])
+            return [f"Открыт отчёт: {f.name}", ""]
+        except OSError as err:
+            return [f"Не удалось открыть отчёт: {err}", BAD]
+
+    def journal_export(self):
+        if not self._shown:
+            return ["Выгружать нечего: в таблице нет строк.", WARN]
+        path = self._save_dialog(f"zhurnal_{datetime.now():%Y-%m-%d}.csv", ("Таблица Excel (*.csv)",))
+        if not path:
+            return ["", ""]
+        try:
+            journal_csv(path, self._shown)
+            return [f"Выгружено строк: {len(self._shown)}. Файл открывается в Excel.", OK]
+        except OSError as err:
+            return [f"Не удалось записать файл: {err}", BAD]
+
+    def save_report(self):
+        if not self._report and not any(self._marks):
+            return ["Сначала выполните проверку.", WARN]
+        path = self._save_dialog(f"proverka_{datetime.now():%Y-%m-%d_%H-%M}.txt", ("Текстовый файл (*.txt)",))
+        if not path:
+            return ["", ""]
+        try:
+            Path(path).write_text("\n".join(self._report_lines()), encoding="utf-8")
+        except OSError as e:
+            return [f"Не удалось сохранить отчёт: {e}. Выберите другую папку.", BAD]
+        if self._entry:   # в журнал — результаты ручных тестов, в папку reports — тот же отчёт
+            self._entry["manual_bad"] = [t[0] for t, m in zip(MANUAL_TESTS, self._marks) if m == "bad"]
+            rows = journal_load()
+            for i in range(len(rows) - 1, -1, -1):
+                if rows[i].get("t") == self._entry["t"]:
+                    rows[i] = self._entry
+                    journal_save(rows)
+                    break
+            self._write_report()
+        self._set(status="Отчёт сохранён")
+        return ["Отчёт сохранён.", OK]
+
+    # ---------- РФС, лицензия, обновление ----------
+    def rfs(self, a, b):
+        try:
+            err = open_rfs([re.sub(r"\D", "", str(v or "")) for v in (a, b)])
+        except Exception as e:
+            err = f"Не удалось открыть сайт РФС: {e}"
+        return [err, BAD] if err else ["Окна сайта РФС открыты. Отметьте «Я не робот» и нажмите «Проверить».", OK]
+
+    def license_copy(self):
+        try:
+            subprocess.run("clip" if IS_WIN else "pbcopy", input=machine_code().encode("ascii"), timeout=10,
+                           creationflags=0x08000000 if IS_WIN else 0)
+            return [f"Код {machine_code()} скопирован — отправьте его продавцу.", OK]
+        except Exception:
+            return [f"Не удалось скопировать. Код компьютера: {machine_code()}", WARN]
+
+    def license_paste(self):
+        try:
+            return re.sub(r"\s+", "", _clip_get() if IS_WIN else "")
+        except Exception:
+            return ""
+
+    def license_activate(self, key):
+        if not str(key or "").strip():
+            return ["Сначала вставьте ключ в поле.", WARN]
+        err = save_license(str(key))
+        if err:
+            return [err, BAD]
+        with self._lock:
+            self._lic = license_state()
+            if not self._busy and not self._report:   # убрать экран «Пробный период закончился»
+                self._set(view={"kind": "idle"}, dot=INFO)
+            self._rev += 1
+        return ["Ключ принят. Программа активирована.", OK]
+
+    def update(self):
+        if self._busy or not self._upd:
+            return ["Дождитесь конца проверки.", WARN]
+        err = install_update(self._upd["sha"])
+        return [err, BAD] if err else ["", OK]
+
+    def restart(self):
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve())],
+                         **({"creationflags": 0x08000000} if IS_WIN else {}))
+        self._window.destroy()
+
+    # ---------- действия на экране результата ----------
+    def _action(self, fn, done):
+        """Долгая операция в фоне: заметка под кнопкой, окно не блокируется."""
+        with self._lock:
+            if self._busy:
+                return False
+            self._set(busy=True, dot="run")
+
+        def run():
+            try:
+                res = fn()
+            except Exception as e:
+                res = (WARN, f"Не выполнено: {e}")
+            self._set(busy=False)
+            done(res)
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
+    def fix(self):
+        """Установить недостающий компонент (служба Apple или драйвер Samsung)."""
+        view = self._view
+        fn = {"apple": install_apple_service, "samsung": install_samsung_driver}.get(view.get("fix"))
+        if not fn or self._busy:
+            return False
+        view.update(note="Устанавливаю… Ответьте «Да» на запрос Windows.", note_tone="")
+        self._touch()
+
+        def done(res):
+            st, text = res
+            self._trace(f"Установка компонента: {text}")
+            if st == OK:
+                self._set(status=text)
+                self.start()
+                return
+            view.update(note=text, note_tone=st)
+            self._dot = st
+            self._touch()
+        return self._action(lambda: fn(self._log), done)
+
+    def activate(self):
+        act = self._view.get("act")
+        if not isinstance(act, dict) or self._busy:
+            return False
+        act.update(note="Связываюсь с Apple, до 1–2 минут…", tone="")
+        self._touch()
+
+        def done(res):
+            st, text = res
+            self._trace(f"Активация iPhone: {text}")
+            if st == OK:   # активирован — проверяем заново: теперь видны DEP и профили
+                self._set(status="iPhone активирован")
+                self.start()
+                return
+            self._report.append(f"[{ICONS[st]}] Активация iPhone: {text}")
+            if st == BAD:
+                self._verdict = "Блокировка активации (iCloud)"
+                self._badge = ["!", BAD]
+            act.update(note=text, tone=st)
+            self._dot = st
+            self._touch()
+        return self._action(lambda: activate_iphone(self._log), done)
+
+    def reset(self, dev):
+        """Полный сброс. Подтверждение («Нет» по умолчанию) спрашивает страница перед вызовом."""
+        box = self._view.get("reset")
+        if not isinstance(box, dict) or dev not in box.get("devs", ()) or self._busy:
+            return False
+        box.update(note="Выполняю…", tone="")
+        self._touch()
+
+        def done(res):
+            st, text = res
+            self._trace(f"Сброс {dev}: {text}")
+            self._report.append(f"[{ICONS[st]}] Полный сброс {dev}: {text}")
+            box.update(note=text, tone=st)
+            self._dot = st
+            self._touch()
+        return self._action(lambda: erase_iphone(self._log) if dev == "iPhone" else reset_android(
+            find_adb() or download_adb(self._log), self._log), done)
+
+
+def run_web():
+    """Открыть веб-окно и ждать, пока его закроют. False — страница не загрузилась за 25 с (открываем окно tkinter)."""
+    import webview
+    api = WebApp()
+    api._window = webview.create_window("PhoneCheck — проверка телефона", html=WEB_HTML, js_api=api,
+                                        width=1240, height=860, min_size=(1000, 680), background_color="#F5F6FA")
+
+    flag = {"closed": False, "late": False}
+    api._window.events.closed += lambda: flag.update(closed=True)
+
+    def watchdog():   # страница не ответила за 25 с — закрываем, чтобы открыть запасное окно
+        for _ in range(250):
+            if api._ready or flag["closed"]:
+                return   # поток не должен жить дольше: пока он спит, программа после закрытия окна не выходит
+            time.sleep(0.1)
+        flag["late"] = True
+        try:
+            api._window.destroy()
+        except Exception:
+            pass
+    # Постоянный профиль WebView2 (рядом с датой пробного периода): со временным запуск на 0,6 с дольше
+    try:
+        store = _state_file().parent / "webview"
+        store.mkdir(parents=True, exist_ok=True)
+        webview.start(watchdog, private_mode=False, storage_path=str(store))
+    except OSError:
+        webview.start(watchdog)
+    return not flag["late"]   # окно закрыл человек (даже до загрузки страницы) — запасное окно не нужно
+
+
+# <<< веб-окно: конец
+
+
 def dump_report(path):
     """Проверка без окна: «phone_check.py --dump файл.txt». Для отладки и разбора жалоб из филиалов."""
     out = [f"PhoneCheck — проверка без окна, {datetime.now():%d.%m.%Y %H:%M}"]
@@ -3749,10 +4993,24 @@ if __name__ == "__main__":
         app._build_rest()
         root.update()
         root.destroy()
+        json.dumps(WebApp().init())   # логика веб-окна собирается и отдаёт данные
         sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "--dump":
         dump_report(sys.argv[2])
         sys.exit(0)
+    # Новое окно — веб-страница в pywebview. «--tk» или отсутствие WebView2 / pywebview — прежнее окно tkinter.
+    if "--tk" not in sys.argv and web_available():
+        try:
+            if run_web():
+                # Окно закрыто. Выходим сразу: поток проверки или .NET могут держать процесс ещё секунды,
+                # а всё важное (журнал, отчёт) к этому моменту уже записано.
+                os._exit(0)
+        except Exception as e:
+            try:
+                with open(LOG_FILE, "a", encoding="utf-8") as f:
+                    f.write(f"{time.strftime('%H:%M:%S')} веб-окно не открылось: {e.__class__.__name__}: {e}\n")
+            except Exception:
+                pass
     if IS_WIN:
         try:  # чёткий текст на экранах 125–150 %
             import ctypes

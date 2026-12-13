@@ -1,6 +1,6 @@
 {
- "version": "2026.12.14",
- "sha256": "eba8dfb90992f1ab14975e56334cf495a0bfc3003e7e632a5b5802af73b3b066",
- "notes": "Лицензия, журнал проверок, подпись обновлений",
- "sig": "KctZIHjiccvgNjjEK7cTG1jMpsQHq6t+2JecuHItYSLWaguYcfpRPTiY0vWlwppwZ/E4wRpE/fFDSSwO52HxDA=="
+ "version": "2026.12.15",
+ "sha256": "12b2b87c7ce67dcaf15c1ee18a45d48d9bade7859e457495d4f3d991403db504",
+ "notes": "Новое окно: быстрее переключение разделов и прокрутка, обновлённый дизайн",
+ "sig": "t2CE7xvu+LzFsgZsogi3BfOYVR99ZLPDNOHlqnldwnxdljCQZU6QLZ2YMY6Z/lJ370gxmF9ktGc4DaxRCDxWDQ=="
 }
