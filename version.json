@@ -1,6 +1,6 @@
 {
- "version": "2026.12.20",
- "sha256": "b903d836f02f2b55375be16723f27968a01d93ff227eba950af67331b1e98c14",
- "notes": "Окна проверки IMEI в РФС открываются рядом (левое и правое на половину экрана) и с уменьшенным шрифтом сайта, чтобы всё помещалось.",
- "sig": "a41wmDODN74k86f+PuNr41xsZ8GrQVI1zQZPLtzANL4FLKFkBao5nXYt79mO4R2kE9g7WltGxI7YBwrRiMJ9Bw=="
+ "version": "2026.12.21",
+ "sha256": "a2c1e6776d84e6778070108c2abcac20c641a8970a935a58971454709926acc2",
+ "notes": "Окно открывается развёрнутым на весь экран. Общий журнал: проверки можно отправлять в Telegram (настройка в разделе «Настройки»).",
+ "sig": "K+/Z4Vn657cJlxzGaI7WF7qyoEU9GO8Ca3PDxz2xsJiGLrDBPAJ5uowcjl+M9AHVW6hmXV3cMvce+mLGNfDjBw=="
 }

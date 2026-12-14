@@ -63,7 +63,7 @@ IPHONE_STEP_TIMEOUT = 25
 IPHONE_TOTAL_TIMEOUT = 180
 ANDROID_TOTAL_TIMEOUT = 240
 LOG_FILE = Path(__file__).resolve().with_name("phonecheck_log.txt")
-VERSION = "2026.12.20"
+VERSION = "2026.12.21"
 # Папка с обновлениями в интернете (в ней version.json и phone_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/"
 
@@ -393,6 +393,119 @@ def journal_csv(path, rows):
                 str(e.get("t", "")).replace("T", " "), e.get("type", ""), e.get("dev", ""), e.get("os", ""),
                 im[0], im[1], e.get("serial", ""), e.get("verdict", ""), e.get("bad", ""), e.get("warn", ""),
                 e.get("unk", ""), ", ".join(map(str, e.get("manual_bad") or [])), e.get("report", ""))])
+
+
+# ---------------------------------- общий журнал через Telegram (для владельца) ---
+# Каждая проверка падает в заданный чат: владелец видит проверки всех филиалов в одном месте.
+# Настройки (токен бота + чат + название филиала) лежат рядом с программой в phonecheck_telegram.json.
+# ВАЖНО: токен бота — секрет, его НЕ выкладывать в открытый репозиторий. Файл едет только в сборке на флешке.
+TG_FILE = APP_DIR / "phonecheck_telegram.json"
+
+
+def tg_load():
+    try:
+        d = json.loads(TG_FILE.read_text(encoding="utf-8"))
+        return d if d.get("token") and d.get("chat") else None
+    except Exception:
+        return None
+
+
+def tg_save(cfg):
+    TG_FILE.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+
+
+def tg_validate_save(token, chat, name):
+    """Проверить и сохранить настройки Telegram. → текст ошибки или ''."""
+    token, chat, name = str(token).strip(), str(chat).strip(), str(name or "").strip()
+    if not re.fullmatch(r"\d+:[\w-]{20,}", token):
+        return "Токен должен выглядеть так: 123456789:AAE…"
+    if not re.fullmatch(r"-?\d+|@\w{4,}", chat):
+        return "ID чата — число (у групп с минусом) или @имя_канала."
+    try:
+        tg_save({"token": token, "chat": chat, "name": name})
+    except OSError as e:
+        return f"Не удалось сохранить настройки: {e}"
+    return ""
+
+
+def _tg_err(e):
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        try:
+            desc = json.loads(e.read().decode("utf-8", "replace")).get("description", "")
+        except Exception:
+            desc = ""
+        hints = {401: "неверный токен бота", 400: "неверный ID чата или бот не добавлен в чат",
+                 403: "бот удалён из чата или ему запрещено писать"}
+        base = hints.get(e.code, f"ошибка {e.code}")
+        return f"{base} ({desc})" if desc else base
+    return f"нет связи с Telegram ({type(e).__name__}) — проверьте интернет"
+
+
+def tg_text(token, chat, text):
+    """Короткое сообщение (для «Проверить связь»). → текст ошибки или None."""
+    import urllib.parse
+    import urllib.request
+    data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
+    try:
+        with urllib.request.urlopen(
+                urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data), timeout=20) as r:
+            ans = json.loads(r.read().decode("utf-8", "replace"))
+        return None if ans.get("ok") else ans.get("description", "неизвестная ошибка")
+    except Exception as e:
+        return _tg_err(e)
+
+
+def tg_send(token, chat, caption, fname, data):
+    """Отправить отчёт файлом в чат. → текст ошибки или None."""
+    import urllib.request
+    import uuid
+    b = uuid.uuid4().hex
+    parts = []
+    for k, v in (("chat_id", chat), ("caption", caption[:1000])):
+        parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8"))
+    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="document"; filename="{fname}"\r\n'
+                 f'Content-Type: text/plain; charset=utf-8\r\n\r\n'.encode("utf-8") + data + b"\r\n")
+    body = b"".join(parts) + f"--{b}--\r\n".encode()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendDocument", data=body,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            ans = json.loads(r.read().decode("utf-8", "replace"))
+        return None if ans.get("ok") else ans.get("description", "неизвестная ошибка")
+    except Exception as e:
+        return _tg_err(e)
+
+
+def tg_branch(cfg):
+    return str(cfg.get("name") or os.environ.get("COMPUTERNAME") or "филиал").strip()
+
+
+def tg_notify(win, entry):
+    """Если настроен Telegram — отправить проверку в чат (общий журнал), фоном. Ошибки только в лог."""
+    cfg = tg_load()
+    if not cfg:
+        return
+    try:
+        text = "\n".join(win._report_lines())
+    except Exception:
+        text = ""
+    trace = getattr(win, "_trace", None) or getattr(win, "trace", None) or (lambda m: None)
+    branch = tg_branch(cfg)
+    imei = next((x for x in (entry.get("imei") or []) if x), "") or entry.get("serial", "") or "—"
+    caption = "\n".join(x for x in (
+        f"Филиал: {branch}",
+        f"{entry.get('dev', '—')}  {entry.get('os', '')}".strip(),
+        f"Итог: {entry.get('verdict', '—')}",
+        f"IMEI/SN: {imei}",
+        (f"Проблем/брак: {entry.get('bad', 0)}" if entry.get("bad") else "")) if x)
+    fname = re.sub(r"[^\w.-]", "_", f"{branch}_{imei}_{datetime.now():%Y-%m-%d_%H-%M}.txt") or "otchet.txt"
+    data = (text or caption).encode("utf-8")
+
+    def run():
+        err = tg_send(cfg["token"], cfg["chat"], caption, fname, data)
+        trace("Telegram: проверка отправлена в общий журнал" if not err else f"Telegram: не отправлено — {err}")
+    threading.Thread(target=run, daemon=True).start()
 
 
 UNK = "Не удалось узнать. Чтобы проверить точно: "
@@ -3299,6 +3412,7 @@ class App:
             journal_add(entry)
         self.entry = entry
         self._write_report()
+        tg_notify(self, entry)
         self._journal_fill()
         if not prev:
             return ""
@@ -4437,7 +4551,35 @@ function renderSettings(msg, tone) {
       h("button", {class: "btn btn-ghost", onclick: async () => { const [m, t2] = await api.license_copy(); lSay(m, t2); }}, "Скопировать код"),
       h("button", {class: "btn btn-ghost", onclick: async () => { const k = await api.license_paste(); if (k) { $("lkey").value = k; lSay("Ключ вставлен. Нажмите «Активировать»."); } else lSay("В буфере обмена нет текста. Сначала скопируйте ключ.", "warn"); }}, "Вставить из буфера"),
       h("button", {class: "btn btn-primary", onclick: lAct}, "Активировать")));
-  $("settings").replaceChildren(prog, lic, key);
+  const tg = D.tg || {};
+  const lbl = s => h("div", {class: "note", style: "margin:12px 0 5px", text: s});
+  const tgc = h("div", {class: "card"}, h("h3", {text: "Общий журнал (Telegram)"}),
+    h("p", {class: "note", style: "margin:6px 0 2px", text: "Каждая проверка будет падать в ваш Telegram-чат — так владелец видит проверки всех филиалов в одном месте. Заполняется один раз. Токен — секрет: в открытый репозиторий он не попадает, едет только в сборке на флешке."}),
+    lbl("Токен бота (получить у @BotFather)"),
+    h("input", {class: "inp mono", id: "tgtoken", placeholder: "123456789:AAE…", spellcheck: "false", value: tg.token || ""}),
+    lbl("ID чата: число (у групп с минусом) или @имя_канала"),
+    h("input", {class: "inp mono", id: "tgchat", placeholder: "-1001234567890", spellcheck: "false", value: tg.chat || ""}),
+    lbl("Название филиала (будет в подписи к проверке)"),
+    h("input", {class: "inp", id: "tgname", placeholder: "Напр.: Филиал на Абая", value: tg.name || ""}),
+    h("div", {class: "hr"}),
+    h("div", {class: "bar"}, h("div", {class: "note grow", id: "tgnote", text: ""}),
+      h("button", {class: "btn btn-ghost", onclick: tgTest}, "Проверить связь"),
+      h("button", {class: "btn btn-primary", onclick: tgSaveNow}, "Сохранить")));
+  $("settings").replaceChildren(prog, lic, tgc, key);
+}
+function tgSay(m, t) { $("tgnote").textContent = m; $("tgnote").className = "note grow " + (t || ""); }
+async function tgSaveNow() {
+  const tok = $("tgtoken").value, ch = $("tgchat").value, nm = $("tgname").value;
+  const [m, t] = await api.tg_set(tok, ch, nm);
+  if (t === "ok") D.tg = {token: tok.trim(), chat: ch.trim(), name: nm.trim()};
+  tgSay(m, t);
+}
+async function tgTest() {
+  tgSay("Отправляю тест…");
+  const tok = $("tgtoken").value, ch = $("tgchat").value, nm = $("tgname").value;
+  const [m, t] = await api.tg_test(tok, ch, nm);
+  if (t === "ok") D.tg = {token: tok.trim(), chat: ch.trim(), name: nm.trim()};
+  tgSay(m, t);
 }
 function lSay(m, t) { $("lnote").textContent = m; $("lnote").className = "note grow " + (t || ""); }
 async function lAct() {
@@ -4676,8 +4818,24 @@ class WebApp:
     def init(self):
         self._ready = True
         return {"version": VERSION, "machine": machine_code(), "seller": SELLER, "unk": UNK, "howto": HOWTO,
-                "checks": CHECKS, "rfs_steps": RFS_STEPS,
+                "checks": CHECKS, "rfs_steps": RFS_STEPS, "tg": tg_load() or {},
                 "pages": [[p[1], p[2]] for p in PAGES], "state": self._state()}
+
+    # ---------- общий журнал (Telegram) ----------
+    def tg_set(self, token, chat, name):
+        """Сохранить настройки общего журнала. [текст, тон]."""
+        err = tg_validate_save(token, chat, name)
+        return [err, BAD] if err else ["Настройки сохранены. Проверки будут уходить в Telegram.", OK]
+
+    def tg_test(self, token, chat, name):
+        """Проверить связь: сохранить и отправить тестовое сообщение. [текст, тон]."""
+        err = tg_validate_save(token, chat, name)
+        if err:
+            return [err, BAD]
+        cfg = tg_load()
+        e = tg_text(cfg["token"], cfg["chat"], f"PhoneCheck: проверка связи. Филиал: {tg_branch(cfg)}. "
+                    "Сюда будут падать проверки телефонов.")
+        return [f"Не отправилось: {e}", BAD] if e else ["Тест отправлен — проверьте чат в Telegram.", OK]
 
     def poll(self, rev):
         return None if rev == self._rev else self._state()
@@ -5099,7 +5257,8 @@ def run_web():
     import webview
     api = WebApp()
     api._window = webview.create_window("PhoneCheck — проверка телефона", html=WEB_HTML, js_api=api,
-                                        width=1240, height=860, min_size=(1000, 680), background_color="#F5F6FA")
+                                        width=1240, height=860, min_size=(1000, 680), maximized=True,
+                                        background_color="#F5F6FA")
 
     flag = {"closed": False, "late": False}
     api._window.events.closed += lambda: flag.update(closed=True)
