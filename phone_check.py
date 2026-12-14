@@ -63,7 +63,7 @@ IPHONE_STEP_TIMEOUT = 25
 IPHONE_TOTAL_TIMEOUT = 180
 ANDROID_TOTAL_TIMEOUT = 240
 LOG_FILE = Path(__file__).resolve().with_name("phonecheck_log.txt")
-VERSION = "2026.12.19"
+VERSION = "2026.12.20"
 # Папка с обновлениями в интернете (в ней version.json и phone_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/"
 
@@ -1782,6 +1782,8 @@ RFS_URL = "https://imei.rfs.gov.kz/"
 RFS_FILL_JS = r"""
 (function(imei){
   if (window.__pcFill) return; window.__pcFill = true;
+  try { var st = document.createElement('style'); st.textContent = 'html{zoom:0.8}';
+        (document.head || document.documentElement).appendChild(st); } catch(e) {}   // мельче шрифт — влезает всё
   var userTyped = false;
   document.addEventListener('keydown', function(e){ if (e.isTrusted) userTyped = true; }, true);
   var langDone = false, langTries = 0;
@@ -1855,14 +1857,30 @@ def luhn_ok(imei):
     return (10 - total % 10) % 10 == int(imei[14])
 
 
+def _work_area():
+    """Рабочая область экрана (без панели задач): (x, y, ширина, высота). Запасной вариант, если не узнать."""
+    if IS_WIN:
+        try:
+            import ctypes
+            from ctypes import wintypes
+            r = wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):   # SPI_GETWORKAREA
+                return r.left, r.top, r.right - r.left, r.bottom - r.top
+        except Exception:
+            pass
+    return 0, 0, 1280, 760
+
+
 def run_rfs_windows(imeis):
-    """Отдельный процесс: окна сайта РФС, по одному на каждый IMEI."""
+    """Отдельный процесс: окна сайта РФС, по одному на каждый IMEI, разложены рядом (левое/правое)."""
     import json
     import webview  # pywebview
+    x0, y0, W, H = _work_area()
+    cell = max(420, W // max(1, len(imeis)))   # делим ширину экрана поровну между окнами
     wins = []
     for n, imei in enumerate(imeis):
         w = webview.create_window(f"РФС — проверка IMEI {n + 1}: {imei}", RFS_URL,
-                                  width=900, height=760, x=40 + n * 60, y=40 + n * 40)
+                                  width=cell, height=H, x=x0 + n * cell, y=y0)
         js = RFS_FILL_JS % json.dumps(imei)
         w.events.loaded += (lambda win=w, code=js: win.evaluate_js(code))
         wins.append(w)
