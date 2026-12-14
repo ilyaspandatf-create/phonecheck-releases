@@ -63,7 +63,7 @@ IPHONE_STEP_TIMEOUT = 25
 IPHONE_TOTAL_TIMEOUT = 180
 ANDROID_TOTAL_TIMEOUT = 240
 LOG_FILE = Path(__file__).resolve().with_name("phonecheck_log.txt")
-VERSION = "2026.12.18"
+VERSION = "2026.12.19"
 # Папка с обновлениями в интернете (в ней version.json и phone_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/"
 
@@ -661,6 +661,59 @@ def install_apple_service(log=print):
         return WARN, "Установка не завершилась за 10 минут. Проверьте, не осталось ли открытым окно установщика."
     except Exception as e:
         return WARN, f"Не удалось установить службу Apple — {e.__class__.__name__}: {e}"
+
+
+# ------------------------------------------------ обновление / прошивка iOS ---
+# PhoneCheck сам прошивку НЕ делает: DFU по кабелю программой не включить (только кнопками на телефоне),
+# а встроенный движок восстановления требует pylzss (Visual C++), pyusb с подменным драйвером и 6–8 ГБ IPSW.
+# Поэтому кнопка «Обновить iOS» просто открывает приложение Apple (Apple Devices / iTunes), где обновление
+# делается одной кнопкой «Обновить» и без DFU. Логику проверок это не трогает.
+APPLE_UPDATE_STEPS = ("Подключите включённый iPhone кабелем и в приложении Apple нажмите «Обновить». "
+                      "DFU/Recovery для обновления не нужен — он требуется только для полного восстановления "
+                      "мёртвого телефона, и включается кнопками на самом телефоне, не программой.")
+
+
+def _launch_apple_app(log=print):
+    """Открывает приложение Apple для обновления iOS: сперва iTunes, затем «Apple Devices» из Store.
+    True, если что-то удалось запустить."""
+    try:
+        exe = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "iTunes" / "iTunes.exe"
+        if exe.exists():
+            os.startfile(str(exe))
+            return True
+    except Exception:
+        pass
+    try:   # «Apple Devices» — приложение из Microsoft Store; ищем его AppID и запускаем
+        aid = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "Get-StartApps | Where-Object { $_.Name -like '*Apple Devices*' } | "
+             "Select-Object -First 1 -ExpandProperty AppID"], stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, errors="replace", timeout=30, creationflags=0x08000000).stdout.strip()
+        if aid:
+            os.startfile("shell:AppsFolder\\" + aid.splitlines()[0].strip())
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def open_ios_update(log=print):
+    """Открывает приложение Apple (Apple Devices / iTunes) для обновления или прошивки iOS. Сам PhoneCheck
+    прошивку не выполняет. → (статус, текст)."""
+    if sys.platform == "darwin":
+        return WARN, ("На Mac обновление делает Finder: подключите iPhone, выберите его в боковой панели Finder "
+                      "и нажмите «Обновить».")
+    if not IS_WIN:
+        return WARN, "Обновление iOS выполняется приложением Apple (Apple Devices/iTunes на Windows, Finder на Mac)."
+    try:
+        if _launch_apple_app(log):
+            return OK, "Открываю приложение Apple. " + APPLE_UPDATE_STEPS
+        os.startfile(APPLE_STORE)
+        return WARN, ("Приложение Apple не найдено. Открыт Microsoft Store — установите «Apple Devices», "
+                      "откройте его один раз и нажмите кнопку снова. " + APPLE_UPDATE_STEPS)
+    except Exception as e:
+        return WARN, (f"Не удалось открыть приложение Apple ({e.__class__.__name__}). Откройте «Apple Devices» "
+                      "или iTunes вручную, подключите iPhone и нажмите «Обновить».")
 
 
 # ------------------------------------------------ драйвер Samsung (Windows) ---
@@ -1731,6 +1784,23 @@ RFS_FILL_JS = r"""
   if (window.__pcFill) return; window.__pcFill = true;
   var userTyped = false;
   document.addEventListener('keydown', function(e){ if (e.isTrusted) userTyped = true; }, true);
+  var langDone = false, langTries = 0;
+  function switchRu(){
+    var txt = (document.body && document.body.innerText) ? document.body.innerText : '';
+    if (/ПРОВЕРКА IMEI|База данных кодов|Проверка IMEI/i.test(txt)) { langDone = true; return; }  // уже по-русски
+    if (langTries > 24) { langDone = true; return; }   // переключатель не нашли — не держим бесконечно
+    langTries++;
+    if (!/ТЕКСЕРУ|дерекқоры/i.test(txt)) return;   // страница ещё не отрисовалась — ждём
+    var els = document.querySelectorAll('a,button,span,div,li,[role="button"]');
+    for (var i=0;i<els.length;i++){
+      var el = els[i];
+      if (el.offsetParent === null) continue;
+      if ((el.textContent||'').trim() !== 'RU') continue;
+      if (el.querySelectorAll('*').length > 2) continue;   // не огромный контейнер, а сама кнопка «RU»
+      try { el.click(); } catch(e) {}
+      break;
+    }
+  }
   function find(){
     var c = document.querySelectorAll('input[placeholder*="IMEI" i], input[name*="imei" i], input[id*="imei" i]');
     for (var i=0;i<c.length;i++) if (c[i].offsetParent !== null) return c[i];
@@ -1758,6 +1828,7 @@ RFS_FILL_JS = r"""
   var t = setInterval(function(){
     n++;
     if (userTyped || n > 60) { clearInterval(t); return; }   // ~30 секунд, пока сайт «успокоится»
+    if (!langDone) { switchRu(); return; }   // сперва переключаем сайт на русский, потом вписываем IMEI
     var el = find();
     if (!el) return;
     if (el.value.replace(/\D/g,'') !== imei) typeIn(el);
@@ -2193,6 +2264,7 @@ class App:
         self.btn = RoundButton(act, "▶   Проверить телефон", self.start, kind="primary", big=True, width=inner)
         self.btn.pack()
         RoundButton(act, "Сохранить отчёт", self.save, kind="side", width=inner).pack(pady=(px(10), 0))
+        RoundButton(act, "Обновить iOS…", self._ios_update, kind="side", width=inner).pack(pady=(px(8), 0))
 
         tk.Label(side, text="РАЗДЕЛЫ", fg=T["side_muted"], bg=T["side"], font=(FONT, 8, "bold")).pack(
             anchor="w", padx=px(26), pady=(px(30), px(8)))
@@ -2324,6 +2396,13 @@ class App:
         self.act_note.configure(text="Связываюсь с Apple, до 1–2 минут…", fg=T["muted"])
         self.set_dot("#F59E0B")
         threading.Thread(target=lambda: self.q.put(("act", activate_iphone(self.log))), daemon=True).start()
+
+    def _ios_update(self):
+        """Открыть приложение Apple для обновления/прошивки iOS. Телефон проверять не обязательно."""
+        def run():
+            st, text = open_ios_update(self.log)
+            self.q.put(("call", lambda: messagebox.showinfo("Обновить iOS", text)))
+        threading.Thread(target=run, daemon=True).start()
 
     def _activation_done(self, res):
         st, text = res
@@ -2604,6 +2683,8 @@ class App:
                     self._reset_done(data)
                 elif kind == "apple":
                     self._apple_done(data)
+                elif kind == "call":
+                    data()
                 else:
                     self.show(data)
         except queue.Empty:
@@ -4018,6 +4099,7 @@ td.ok{color:var(--ok-text)} td.warn{color:var(--warn-text)} td.bad{color:var(--b
     <button class="btn btn-side" id="save">Сохранить отчёт</button>
     <button class="btn btn-side" id="sact">Активировать iPhone</button>
     <button class="btn btn-side" id="sreset">Сбросить телефон…</button>
+    <button class="btn btn-side" id="supd">Обновить iOS…</button>
     <h6>Разделы</h6>
     <nav class="nav" id="nav"></nav>
     <div class="side-fill"></div>
@@ -4216,6 +4298,11 @@ async function sideAct() {
   if ($("actcard")) $("actcard").scrollIntoView({block: "center"});
   await api.activate(); pull();
 }
+async function sideUpdate() {
+  if (S.busy) return toast("Дождитесь конца проверки.", "warn");
+  const [text, tone] = await api.ios_update();
+  dialog("Обновить iOS", text, "Понятно", false, null);
+}
 async function askReset(dev) {
   const q = dev === "iPhone"
     ? "Стереть с iPhone ВСЕ данные и настройки?\n\nВернуть их будет нельзя. Телефон перезагрузится и откроется на экране «Привет»."
@@ -4403,6 +4490,7 @@ async function boot() {
   S = D.state;
   $("ver").textContent = "v" + D.version;
   $("go").onclick = start; $("save").onclick = save; $("sact").onclick = sideAct; $("sreset").onclick = sideReset;
+  $("supd").onclick = sideUpdate;
   buildNav(); buildRfs(); buildJournal();
   render(); selectTab(0); loop();
 }
@@ -4980,6 +5068,12 @@ class WebApp:
             self._touch()
         return self._action(lambda: erase_iphone(self._log) if dev == "iPhone" else reset_android(
             find_adb() or download_adb(self._log), self._log), done)
+
+    def ios_update(self):
+        """Открыть приложение Apple для обновления/прошивки iOS. Телефон проверять не обязательно. [текст, тон]."""
+        st, text = open_ios_update(self._log)
+        self._trace(f"Обновление iOS: {text}")
+        return [text, st]
 
 
 def run_web():

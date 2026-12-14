@@ -1,6 +1,6 @@
 {
- "version": "2026.12.18",
- "sha256": "5bed23b81884a59b6d97bd97eb9153daa0b821e121aff7eab07ad37286dfded3",
- "notes": "На экран активации iPhone добавлена подсказка с порядком действий для залогового телефона (сначала владелец выходит из iCloud, потом активация, настройку проходят вручную).",
- "sig": "i1GqzHvV1087SUgcYfGzJ4LlqIbFJSj/13xTFe4+K2DH12xNCP9vOwgapyqnA1ZNWcavL+nCLAMC2r+U89CpDA=="
+ "version": "2026.12.19",
+ "sha256": "3af172fd00601fb90c0123206b9c0b2e57bc8cdf0880bab6206c3bd783e749f9",
+ "notes": "Кнопка «Обновить iOS» в боковой панели (открывает приложение Apple для обновления/прошивки). Окна проверки IMEI в РФС сами открываются на русском.",
+ "sig": "Bu/5BVrwzgZBDF00HBCxFrDbVuWj89ni0/12hAva2sXT2AK8sPtAAstncsOGbB0xlexLVjTYHQdKB/TuC7X8AQ=="
 }
