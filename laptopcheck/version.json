@@ -1,0 +1,6 @@
+{
+ "version": "2026.12.14",
+ "sha256": "1c05def542222fdddd436380c708ff8bf143c6393deccaf131afb556ce34b8e1",
+ "notes": "Первая версия с онлайн-обновлением: копирование модели и S/N, отправка в Telegram, сброс ноутбука, разделы в тестах и замечания при осмотре.",
+ "sig": "LCQipM6wgNG39uoGX9mya+aoC7IO8ClwDfy0MaJaw/OMplr8BsFWBjXIyCtW+4XvLkOHtw1AhryEc1hBLzh3Bg=="
+}
