@@ -63,7 +63,7 @@ IPHONE_STEP_TIMEOUT = 25
 IPHONE_TOTAL_TIMEOUT = 180
 ANDROID_TOTAL_TIMEOUT = 240
 LOG_FILE = Path(__file__).resolve().with_name("phonecheck_log.txt")
-VERSION = "2026.12.21"
+VERSION = "2026.12.22"
 # Папка с обновлениями в интернете (в ней version.json и phone_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/"
 
@@ -4055,7 +4055,7 @@ input{font:inherit;color:inherit}
 /* ---------- боковая панель ---------- */
 .side{background:var(--side);color:var(--side-text);display:flex;flex-direction:column;padding:20px 16px 14px;min-height:0}
 .brand{display:flex;align-items:center;gap:12px;padding:4px 6px 20px}
-.brand-mark{width:40px;height:40px;border-radius:11px;background:var(--accent);display:grid;place-items:center;flex:none}
+.brand-mark{width:40px;height:40px;border-radius:11px;background:linear-gradient(135deg,#635BFF,#4338CA);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);display:grid;place-items:center;flex:none}
 .brand b{font-size:17px;font-weight:650;letter-spacing:-.01em;display:block;line-height:1.2}
 .brand span{font-size:12px;color:var(--side-muted)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border-radius:10px;
@@ -4072,6 +4072,10 @@ input{font:inherit;color:inherit}
 .btn-big{height:48px;font-size:15px;width:100%}
 .btn-side{width:100%;background:var(--side-2);border:1px solid var(--side-line);color:var(--side-text);margin-top:8px}
 .btn-side:hover{background:var(--side-3)}
+.btn-side svg{flex:none;opacity:.9}
+.btn-side-danger{background:transparent;color:#FCA5A5;border-color:#3A2533}
+.btn-side-danger:hover{background:#2A1620;color:#FECACA;border-color:#5B2A36}
+.side h6.first{margin-top:18px}
 .side h6{margin:22px 8px 8px;font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--side-muted);text-transform:uppercase}
 .nav{display:flex;flex-direction:column;gap:2px}
 .nav button{display:flex;align-items:center;gap:12px;height:40px;padding:0 10px;border-radius:9px;color:#B8C2D6;text-align:left;
@@ -4100,7 +4104,7 @@ input{font:inherit;color:inherit}
 /* ---------- основная часть ---------- */
 .main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .head{padding:28px 40px 16px}
-.head h1{margin:0;font-size:24px;font-weight:650;letter-spacing:-.02em;line-height:1.2}
+.head h1{text-wrap:balance;margin:0;font-size:24px;font-weight:650;letter-spacing:-.02em;line-height:1.2}
 .head p{margin:4px 0 0;color:var(--muted)}
 .page{flex:1;min-height:0;overflow-y:auto;padding:4px 40px 32px;display:none;scrollbar-gutter:stable}
 .page.on{display:block;animation:fade 140ms ease-out}
@@ -4109,7 +4113,8 @@ input{font:inherit;color:inherit}
 .page::-webkit-scrollbar-thumb,.tbl-wrap::-webkit-scrollbar-thumb{background:#CBD2DE;border-radius:8px;border:3px solid var(--bg)}
 .page::-webkit-scrollbar-thumb:hover{background:#AEB7C7}
 .col{max-width:1040px;display:flex;flex-direction:column;gap:16px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:22px 24px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:22px 24px;
+  box-shadow:0 1px 2px rgba(15,23,42,.04),0 2px 8px -4px rgba(15,23,42,.06)}
 .card.ok{background:var(--ok-bg);border-color:var(--ok-line)} .card.warn{background:var(--warn-bg);border-color:var(--warn-line)}
 .card.bad{background:var(--bad-bg);border-color:var(--bad-line)} .card.accent{background:var(--accent-soft);border-color:#DADDFB}
 .hero{display:flex;gap:16px;align-items:flex-start}
@@ -4117,7 +4122,7 @@ input{font:inherit;color:inherit}
   font-size:22px;font-weight:700}
 .ico.ok{background:var(--ok);color:#fff} .ico.warn{background:var(--warn);color:#fff} .ico.bad{background:var(--bad);color:#fff}
 .hero h2{margin:2px 0 0;font-size:19px;font-weight:650;letter-spacing:-.015em;line-height:1.25}
-.hero p{margin:3px 0 0;color:var(--muted)}
+.hero p{margin:3px 0 0;color:var(--muted);text-wrap:pretty}
 .card.ok h2{color:var(--ok-text)} .card.warn h2{color:var(--warn-text)} .card.bad h2{color:var(--bad-text)}
 .card.ok .hero p,.card.warn .hero p,.card.bad .hero p{color:var(--text)}
 h3{margin:0;font-size:15px;font-weight:650;letter-spacing:-.01em}
@@ -4158,6 +4163,8 @@ h3{margin:0;font-size:15px;font-weight:650;letter-spacing:-.01em}
 .grp-h{display:flex;align-items:center;gap:10px;padding-bottom:10px}
 .row{display:grid;grid-template-columns:24px 250px 1fr;gap:12px;padding:10px 10px;margin:0 -10px;border-top:1px solid var(--line);align-items:start;border-radius:0}
 .row.bad{background:var(--bad-bg)}
+.row:not(.bad):hover{background:#F8F9FC}
+.card.ok .row:hover,.card.warn .row:hover{background:rgba(255,255,255,.5)}
 .row .k{color:var(--muted);padding-top:2px}
 .row .v{padding-top:2px;overflow-wrap:anywhere}
 .row .v.warn{color:var(--warn-text);font-weight:600} .row .v.bad{color:var(--bad-text);font-weight:600}
@@ -4228,10 +4235,11 @@ td.ok{color:var(--ok-text)} td.warn{color:var(--warn-text)} td.bad{color:var(--b
       <div><b>PhoneCheck</b><span>проверка перед залогом</span></div>
     </div>
     <button class="btn btn-primary btn-big" id="go"><svg width="12" height="12" viewBox="0 0 12 12" fill="#fff"><path d="M2.5 1.2v9.6L10.5 6z"/></svg><span>Проверить телефон</span></button>
-    <button class="btn btn-side" id="save">Сохранить отчёт</button>
-    <button class="btn btn-side" id="sact">Активировать iPhone</button>
-    <button class="btn btn-side" id="sreset">Сбросить телефон…</button>
-    <button class="btn btn-side" id="supd">Обновить iOS…</button>
+    <button class="btn btn-side" id="save"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg><span>Сохранить отчёт</span></button>
+    <h6 class="first">С телефоном</h6>
+    <button class="btn btn-side" id="sact" style="margin-top:0"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L19 4"/><path d="M16 7l2 2"/></svg><span>Активировать iPhone</span></button>
+    <button class="btn btn-side" id="supd"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16V8"/><path d="M8.5 11.5L12 8l3.5 3.5"/></svg><span>Обновить iOS…</span></button>
+    <button class="btn btn-side btn-side-danger" id="sreset"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>Сбросить телефон…</span></button>
     <h6>Разделы</h6>
     <nav class="nav" id="nav"></nav>
     <div class="side-fill"></div>

@@ -1,6 +1,6 @@
 {
- "version": "2026.12.21",
- "sha256": "a2c1e6776d84e6778070108c2abcac20c641a8970a935a58971454709926acc2",
- "notes": "Окно открывается развёрнутым на весь экран. Общий журнал: проверки можно отправлять в Telegram (настройка в разделе «Настройки»).",
- "sig": "K+/Z4Vn657cJlxzGaI7WF7qyoEU9GO8Ca3PDxz2xsJiGLrDBPAJ5uowcjl+M9AHVW6hmXV3cMvce+mLGNfDjBw=="
+ "version": "2026.12.22",
+ "sha256": "5c408e3e7856df788998faa23e437cc214398a333602cc624add32a2e65360a1",
+ "notes": "Обновлённый дизайн окна: значки на кнопках, отдельная группа действий с телефоном, заметная кнопка сброса.",
+ "sig": "mw/i7tNVbLQFwovW+OJdcrHklfjNRhjJSXZK26TGEoyv6zVz5KHrxmjxbLyy0Nxl1jripNIkk216tPqBVa2BAg=="
 }
