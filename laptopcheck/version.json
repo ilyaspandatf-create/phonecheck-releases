@@ -1,6 +1,6 @@
 {
- "version": "2026.12.14",
- "sha256": "1c05def542222fdddd436380c708ff8bf143c6393deccaf131afb556ce34b8e1",
- "notes": "Первая версия с онлайн-обновлением: копирование модели и S/N, отправка в Telegram, сброс ноутбука, разделы в тестах и замечания при осмотре.",
- "sig": "LCQipM6wgNG39uoGX9mya+aoC7IO8ClwDfy0MaJaw/OMplr8BsFWBjXIyCtW+4XvLkOHtw1AhryEc1hBLzh3Bg=="
+ "version": "2026.12.15",
+ "sha256": "8632435635c2911b492bf2b5f0d9261ee4bd2fc0db5244362c16fe7430c74f1a",
+ "notes": "Режим 24/7 (компьютер не засыпает и работает с закрытой крышкой), обновлённый дизайн окна.",
+ "sig": "DvKjUiA2frJFRsjGPc3KzXeJS7DqzeT+R3bmdmtNvOTQQA4OnNUGTh+rvNdjOR3caAV6MrqWvjUjur4hKlomCA=="
 }

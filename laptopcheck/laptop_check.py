@@ -33,7 +33,7 @@ from tkinter import ttk, filedialog, messagebox
 
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parent
-VERSION = "2026.12.14"
+VERSION = "2026.12.15"
 # Папка с обновлениями (version.json и laptop_check.py). Пусто — обновление выключено.
 UPDATE_URL = "https://raw.githubusercontent.com/ilyaspandatf-create/phonecheck-releases/main/laptopcheck/"
 # Открытый ключ владельца (тот же, что у PhoneCheck): им проверяется подпись обновления.
@@ -1393,6 +1393,122 @@ def tg_send(token, chat, caption, fname, data):
         return f"{hints.get(e.code, f'ошибка {e.code}')} ({desc})" if desc else hints.get(e.code, f"ошибка {e.code}")
     except Exception as e:
         return f"нет связи с Telegram ({type(e).__name__}) — проверьте интернет"
+
+
+# ------------------------------------------------------- режим 24/7 ---
+# Компьютер работает без перерыва: не засыпает, не уходит в гибернацию, не реагирует на закрытую крышку.
+# Меняется только текущая схема питания (powercfg, права администратора не нужны). Прежние значения
+# сохраняются в %LOCALAPPDATA%\LaptopCheck\power_backup.json — кнопка «Вернуть как было» ставит их обратно.
+# (ключ, подгруппа, параметр, название, значение в режиме 24/7, значение Windows по умолчанию от сети / от батареи)
+POWER_ITEMS = (
+    ("sleep", "SUB_SLEEP", "STANDBYIDLE", "Переход в сон", 0, (1800, 900)),
+    ("hiber", "SUB_SLEEP", "HIBERNATEIDLE", "Гибернация", 0, (0, 0)),
+    ("lid", "SUB_BUTTONS", "LIDACTION", "Закрытие крышки", 0, (1, 1)),
+    ("disk", "SUB_DISK", "DISKIDLE", "Отключение диска", 0, (1200, 600)),
+    ("usb", "2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226",
+     "Отключение USB для экономии", 0, (1, 1)),
+)
+LID_NAMES = {0: "ничего не делать", 1: "сон", 2: "гибернация", 3: "выключение"}
+
+
+def _power_file():
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "LaptopCheck" / "power_backup.json"
+
+
+def power_read():
+    """{ключ: (от сети, от батареи)}; параметра нет в схеме — ключа нет."""
+    out = {}
+    for key, sub, name, *_ in POWER_ITEMS:
+        code, text = run(["powercfg", "/q", "SCHEME_CURRENT", sub, name], timeout=15)
+        vals = re.findall(r"0x([0-9a-fA-F]{8})", text) if code == 0 else []
+        if len(vals) >= 2:
+            out[key] = (int(vals[-2], 16), int(vals[-1], 16))
+    return out
+
+
+def power_text(key, v):
+    if key == "lid":
+        return LID_NAMES.get(v, f"код {v}")
+    if key == "usb":
+        return "включено" if v else "выключено"
+    if not v:
+        return "никогда"
+    return f"через {v // 60} мин" if v % 60 == 0 else f"через {v} с"
+
+
+def power_status():
+    """Строки для окна: [название, сейчас от сети / от батареи, всё ли как в режиме 24/7] и общий итог."""
+    if not IS_WIN:
+        return {"win": False, "rows": [], "on": False, "backup": False}
+    cur = power_read()
+    rows = []
+    for key, _, _, title, target, _ in POWER_ITEMS:
+        if key not in cur:
+            continue
+        ac, dc = cur[key]
+        now = power_text(key, ac) if ac == dc else f"от сети — {power_text(key, ac)}, от батареи — {power_text(key, dc)}"
+        rows.append([title, now, ac == target and dc == target])
+    return {"win": True, "rows": rows, "on": bool(rows) and all(r[2] for r in rows),
+            "backup": _power_file().is_file()}
+
+
+def _power_set(values):
+    """values: {ключ: (от сети, от батареи)}. Возвращает список ошибок."""
+    errs = []
+    for key, sub, name, title, *_ in POWER_ITEMS:
+        if key not in values:
+            continue
+        ac, dc = values[key]
+        for flag, v in (("/setacvalueindex", ac), ("/setdcvalueindex", dc)):
+            code, text = run(["powercfg", flag, "SCHEME_CURRENT", sub, name, str(int(v))], timeout=15)
+            if code != 0:
+                errs.append(f"{title}: {text.strip()[:120] or code}")
+    run(["powercfg", "/setactive", "SCHEME_CURRENT"], timeout=15)
+    return errs
+
+
+def power_apply():
+    """Включить режим 24/7. Первый раз сохраняет прежние значения (повторное нажатие копию не затирает)."""
+    if not IS_WIN:
+        return ["Режим 24/7 настраивается только на Windows.", WARN]
+    cur = power_read()
+    if not cur:
+        return ["Не удалось прочитать настройки питания (powercfg).", BAD]
+    f = _power_file()
+    if not f.is_file():
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps({k: list(v) for k, v in cur.items()}), encoding="utf-8")
+        except OSError as e:
+            return [f"Не удалось сохранить прежние настройки ({e}) — ничего не менял.", BAD]
+    errs = _power_set({k: (t, t) for k, _, _, _, t, _ in POWER_ITEMS if k in cur})
+    if errs:
+        return ["Часть настроек не изменилась: " + "; ".join(errs), WARN]
+    return ["Режим 24/7 включён: компьютер не засыпает и работает с закрытой крышкой.", OK]
+
+
+def power_restore():
+    """Вернуть значения, сохранённые перед включением; нет копии — стандартные значения Windows."""
+    if not IS_WIN:
+        return ["Режим 24/7 настраивается только на Windows.", WARN]
+    f = _power_file()
+    saved = None
+    if f.is_file():
+        try:
+            saved = {k: tuple(int(x) for x in v) for k, v in json.loads(f.read_text(encoding="utf-8")).items()}
+        except (OSError, ValueError, TypeError):
+            saved = None
+    values = saved or {k: d for k, *_, d in POWER_ITEMS}
+    cur = power_read()
+    errs = _power_set({k: v for k, v in values.items() if k in cur})
+    if errs:
+        return ["Часть настроек не вернулась: " + "; ".join(errs), WARN]
+    try:
+        f.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return ["Настройки питания возвращены как были." if saved else
+            "Сохранённых настроек не было — поставлены стандартные значения Windows.", OK]
 
 
 # --------------------------------------------------------- обновление ---
@@ -2993,7 +3109,7 @@ input{font:inherit;color:inherit}
 /* ---------- боковая панель ---------- */
 .side{background:var(--side);color:var(--side-text);display:flex;flex-direction:column;padding:20px 16px 14px;min-height:0}
 .brand{display:flex;align-items:center;gap:12px;padding:4px 6px 20px}
-.brand-mark{width:40px;height:40px;border-radius:11px;background:var(--accent);display:grid;place-items:center;flex:none}
+.brand-mark{width:40px;height:40px;border-radius:11px;background:linear-gradient(135deg,#635BFF,#4338CA);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);display:grid;place-items:center;flex:none}
 .brand b{font-size:17px;font-weight:650;letter-spacing:-.01em;display:block;line-height:1.2}
 .brand span{font-size:12px;color:var(--side-muted)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border-radius:10px;
@@ -3010,6 +3126,11 @@ input{font:inherit;color:inherit}
 .btn-big{height:48px;font-size:15px;width:100%}
 .btn-side{width:100%;background:var(--side-2);border:1px solid var(--side-line);color:var(--side-text);margin-top:8px}
 .btn-side:hover{background:var(--side-3)}
+.btn-side-danger{background:transparent;color:#FCA5A5;border-color:#3A2533}
+.btn-side-danger:hover{background:#2A1620;color:#FECACA;border-color:#5B2A36}
+.btn-side svg{flex:none}
+.btn-side.need{border-color:#5B4A22;color:#FDE68A}
+.btn-side.need:hover{background:#2A2414}
 .side h6{margin:22px 8px 8px;font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--side-muted);text-transform:uppercase}
 .nav{display:flex;flex-direction:column;gap:2px}
 .nav button{display:flex;align-items:center;gap:12px;height:40px;padding:0 10px;border-radius:9px;color:#B8C2D6;text-align:left;
@@ -3040,7 +3161,7 @@ input{font:inherit;color:inherit}
 /* ---------- основная часть ---------- */
 .main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .head{padding:28px 40px 16px}
-.head h1{margin:0;font-size:24px;font-weight:650;letter-spacing:-.02em;line-height:1.2}
+.head h1{text-wrap:balance;margin:0;font-size:24px;font-weight:650;letter-spacing:-.02em;line-height:1.2}
 .head p{margin:4px 0 0;color:var(--muted)}
 .page{flex:1;min-height:0;overflow-y:auto;padding:4px 40px 32px;display:none;scrollbar-gutter:stable}
 .page.on{display:block;animation:fade 140ms ease-out}
@@ -3049,7 +3170,8 @@ input{font:inherit;color:inherit}
 .page::-webkit-scrollbar-thumb,.tbl-wrap::-webkit-scrollbar-thumb{background:#CBD2DE;border-radius:8px;border:3px solid var(--bg)}
 .page::-webkit-scrollbar-thumb:hover{background:#AEB7C7}
 .col{max-width:1040px;display:flex;flex-direction:column;gap:16px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:22px 24px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:22px 24px;
+  box-shadow:0 1px 2px rgba(15,23,42,.04),0 2px 8px -4px rgba(15,23,42,.06)}
 .card.ok{background:var(--ok-bg);border-color:var(--ok-line)} .card.warn{background:var(--warn-bg);border-color:var(--warn-line)}
 .card.bad{background:var(--bad-bg);border-color:var(--bad-line)} .card.accent{background:var(--accent-soft);border-color:#DADDFB}
 .hero{display:flex;gap:16px;align-items:flex-start}
@@ -3057,7 +3179,7 @@ input{font:inherit;color:inherit}
   font-size:22px;font-weight:700}
 .ico.ok{background:var(--ok);color:#fff} .ico.warn{background:var(--warn);color:#fff} .ico.bad{background:var(--bad);color:#fff}
 .hero h2{margin:2px 0 0;font-size:19px;font-weight:650;letter-spacing:-.015em;line-height:1.25}
-.hero p{margin:3px 0 0;color:var(--muted)}
+.hero p{margin:3px 0 0;color:var(--muted);text-wrap:pretty}
 .card.ok h2{color:var(--ok-text)} .card.warn h2{color:var(--warn-text)} .card.bad h2{color:var(--bad-text)}
 .card.ok .hero p,.card.warn .hero p,.card.bad .hero p{color:var(--text)}
 h3{margin:0;font-size:15px;font-weight:650;letter-spacing:-.01em}
@@ -3098,6 +3220,8 @@ h3{margin:0;font-size:15px;font-weight:650;letter-spacing:-.01em}
 .grp-h{display:flex;align-items:center;gap:10px;padding-bottom:10px}
 .row{display:grid;grid-template-columns:24px 250px 1fr;gap:12px;padding:10px 10px;margin:0 -10px;border-top:1px solid var(--line);align-items:start;border-radius:0}
 .row.bad{background:var(--bad-bg)}
+.row:not(.bad):hover{background:#F8F9FC}
+.card.ok .row:hover,.card.warn .row:hover{background:rgba(255,255,255,.5)}
 .row .k{color:var(--muted);padding-top:2px}
 .row .v{padding-top:2px;overflow-wrap:anywhere}
 .row .v.warn{color:var(--warn-text);font-weight:600} .row .v.bad{color:var(--bad-text);font-weight:600}
@@ -3160,6 +3284,7 @@ td.ok{color:var(--ok-text)} td.warn{color:var(--warn-text)} td.bad{color:var(--b
 @media (prefers-reduced-motion:reduce){*{animation-duration:1ms!important;transition-duration:1ms!important}}
 .row .v.copy{cursor:pointer;border-radius:6px;transition:background var(--t)}
 .row .v.copy:hover{background:var(--field);box-shadow:0 0 0 4px var(--field)}
+.row .v.copy:focus-visible{outline-offset:3px}
 .trow{align-items:start}
 .trow .seg{margin-top:1px}
 .tact{display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}
@@ -3196,14 +3321,15 @@ textarea.inp{height:auto;min-height:96px;padding:10px 14px;resize:vertical;line-
     <nav class="nav" id="nav"></nav>
     <div class="side-fill"></div>
     <div id="upd"></div>
-    <button class="btn btn-side" id="reset" style="margin-bottom:12px">Сбросить ноутбук…</button>
-    <div class="keys"><kbd>F5</kbd><span>проверить ноутбук</span><kbd>Ctrl + S</kbd><span>сохранить отчёт</span><kbd>Ctrl + 1 / 2</kbd><span>разделы</span></div>
+    <button class="btn btn-side btn-side-danger" id="reset" style="margin-bottom:12px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg><span>Сбросить ноутбук…</span></button>
+    <div class="keys"><kbd>F5</kbd><span>проверить ноутбук</span><kbd>Ctrl + S</kbd><span>сохранить отчёт</span><kbd>Ctrl + 1–3</kbd><span>разделы</span></div>
     <div class="foot"><i class="dot" id="dot"></i><span class="st" id="status">Готов к проверке</span><button class="ver" id="ver" title="Проверить обновление"></button></div>
   </aside>
   <main class="main">
     <header class="head"><h1 id="title"></h1><p id="sub"></p></header>
     <section class="page" id="p0"><div class="col" id="auto"></div></section>
     <section class="page" id="p1"><div class="col" id="manual"></div></section>
+    <section class="page" id="p2"><div class="col" id="power"></div></section>
   </main>
 </div>
 <script>
@@ -3225,7 +3351,7 @@ function h(tag, props, ...kids) {
 }
 
 const GLYPH = {ok: "✓", warn: "!", bad: "✕", info: "i"};
-const ICONS = ['<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.2l2.6 2.6 4.8-5.4"/>', '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>'];
+const ICONS = ['<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.2l2.6 2.6 4.8-5.4"/>', '<path d="M4 6.5h16M4 12h16M4 17.5h16"/>', '<path d="M12 3.5v8"/><path d="M6.6 6.8a7.5 7.5 0 1 0 10.8 0"/>'];
 let api, D, booted = false, S = null, cur = 0, vrev = -1, marks = [], results = {}, ntimer = 0, busyTimer = 0, modal = false;
 
 /* ---------- мелочи ---------- */
@@ -3265,6 +3391,7 @@ function selectTab(k) {
   document.querySelectorAll("#nav button").forEach((b, i) => { b.classList.toggle("on", i === k); b.setAttribute("aria-current", i === k ? "page" : "false"); });
   $("title").textContent = D.pages[k][0];
   $("sub").textContent = D.pages[k][1];
+  if (k === 2) loadPower();
 }
 function buildNav() {
   $("nav").replaceChildren(...D.pages.map((p, i) => {
@@ -3278,6 +3405,45 @@ function setBadge(i, b) {
   el.className = b && b[0] ? "badge " + (b[1] || "info") : "";
   el.textContent = b && b[0] ? b[0] : "";
 }
+/* ---------- режим 24/7 ---------- */
+let powerBusy = false;
+async function loadPower() { renderPower(await api.power_get()); }
+async function setPower(on) {
+  if (powerBusy) return;
+  if (on && !await dialog("Включить режим 24/7?",
+      "Компьютер перестанет засыпать и уходить в гибернацию, а при закрытой крышке продолжит работать. Экран по-прежнему гаснет по своему таймеру. Вернуть можно кнопкой «Вернуть как было».",
+      "Включить", false, "Отмена")) return;
+  powerBusy = true;
+  renderPower(null);
+  try { const [m, t, st] = await api.power_set(on); toast(m, t); renderPower(st); }
+  finally { powerBusy = false; }
+}
+function powerSvg() {
+  const s = h("span");
+  s.innerHTML = '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v8"/><path d="M6.6 6.8a7.5 7.5 0 1 0 10.8 0"/></svg>';
+  return s.firstChild;
+}
+function renderPower(st) {
+  const box = $("power");
+  if (!st) { box.replaceChildren(h("div", {class: "card"}, h("div", {class: "hero"}, h("div", {class: "spin"}), h("div", null, h("h2", {text: "Меняю настройки питания…"}))))); return; }
+  if (!st.win) { box.replaceChildren(h("div", {class: "card"}, h("div", {class: "hero"}, h("div", {class: "ico"}, powerSvg()),
+    h("div", null, h("h2", {text: "Только для Windows"}), h("p", {text: "На Mac режим 24/7 эта программа не настраивает."}))))); return; }
+  box.replaceChildren(h("div", {class: "card" + (st.on ? " ok" : "")},
+    h("div", {class: "hero"}, h("div", {class: "ico" + (st.on ? " ok" : "")}, powerSvg()),
+      h("div", null, h("h2", {text: st.on ? "Режим 24/7 включён" : "Режим 24/7 выключен"}),
+        h("p", {text: st.on ? "Компьютер не засыпает и работает с закрытой крышкой."
+                            : "Компьютер может уснуть сам или при закрытии крышки."}))),
+    h("div", {class: "cap", text: "Сейчас на этом компьютере"}),
+    st.rows.length ? st.rows.map(r => h("div", {class: "row"}, mk(r[2] ? "ok" : "warn"), h("div", {class: "k", text: r[0]}),
+      h("div", {class: "v" + (r[2] ? "" : " warn"), text: r[1]})))
+      : note("Не удалось прочитать настройки питания.", "warn"),
+    h("div", {class: "hr"}),
+    h("div", {class: "bar"},
+      note("Меняется только схема питания Windows, права администратора не нужны. Перезагрузки и обновления Windows этот режим не отключает."),
+      st.on || st.backup ? h("button", {class: "btn btn-ghost", onclick: () => setPower(false)}, "Вернуть как было") : null,
+      st.on ? null : h("button", {class: "btn btn-primary", onclick: () => setPower(true)}, "Включить режим 24/7"))));
+}
+
 async function copy(text, what) { const [m, t] = await api.copy(text, what); toast(m, t); }
 
 /* ---------- автопроверка ---------- */
@@ -3327,7 +3493,9 @@ function viewResult(v) {
   for (const g of v.groups) out.push(h("div", {class: "card grp"},
     h("div", {class: "grp-h"}, h("h3", {text: g.name}), h("span", {class: "grow"}), g.pill ? h("span", {class: "pill " + g.pill[1], text: g.pill[0]}) : null),
     g.rows.map(([st, k, val]) => h("div", {class: "row" + (st === "bad" ? " bad" : "")}, mk(st), h("div", {class: "k", text: k}),
-      h("div", {class: "v copy " + (st === "bad" || st === "warn" ? st : ""), title: "Щелчок — скопировать", text: val, onclick: () => copy(val, k)})))));
+      h("div", {class: "v copy " + (st === "bad" || st === "warn" ? st : ""), title: "Щелчок или Enter — скопировать", tabindex: "0", role: "button",
+        "aria-label": k + ": " + val + ". Скопировать", text: val, onclick: () => copy(val, k),
+        onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); copy(val, k); } }})))));
   return out;
 }
 function renderAuto() {
@@ -3648,10 +3816,16 @@ document.addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   if (e.key === "F5" || (e.ctrlKey && k === "r")) { e.preventDefault(); if (e.key === "F5") start(); }
   else if (e.ctrlKey && (k === "s" || k === "ы")) { e.preventDefault(); save(); }
-  else if (e.ctrlKey && (e.key === "1" || e.key === "2")) { e.preventDefault(); selectTab(+e.key - 1); }
+  else if (e.ctrlKey && (e.key === "1" || e.key === "2" || e.key === "3")) { e.preventDefault(); selectTab(+e.key - 1); }
   else if (e.ctrlKey && (k === "p" || k === "f" || k === "g" || k === "u")) e.preventDefault();
 });
 document.addEventListener("contextmenu", e => { if (!e.target.closest("input,textarea,.sel")) e.preventDefault(); });
+function shieldBtn() {
+  const b = h("button", {class: "btn btn-side need", title: "Нужны для износа SSD и SMART",
+    onclick: async () => { if (!await api.elevate()) toast("Запуск от администратора отменён.", "warn"); }}, h("span", {text: "Права администратора"}));
+  b.insertAdjacentHTML("afterbegin", '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/></svg>');
+  return b;
+}
 async function boot() {
   if (booted) return;
   booted = true;
@@ -3662,7 +3836,7 @@ async function boot() {
   $("ver").textContent = "v" + D.version; $("ver").onclick = checkUpd;
   $("tg").onclick = tgSend; $("tg").oncontextmenu = e => { e.preventDefault(); tgSettings(false); };
   if (D.win) $("adm").replaceChildren(D.admin ? h("div", {class: "adm", text: "✓ Запущено от администратора"})
-    : h("button", {class: "btn btn-side", title: "Нужны для износа SSD и SMART", onclick: async () => { if (!await api.elevate()) toast("Запуск от администратора отменён.", "warn"); }}, "Права администратора"));
+    : shieldBtn());
   buildNav(); buildManual();
   render(); selectTab(0); loop();
 }
@@ -3781,7 +3955,8 @@ class WebApp:
         if not self._ready:
             self._ready = True
             threading.Thread(target=self._auto_update_check, daemon=True).start()
-        return {"pages": [[p[1], p[2]] for p in PAGES], "before": BEFORE, "tests": MANUAL_TESTS,
+        pages = [[p[1], p[2]] for p in PAGES] + [["Режим 24/7", "Чтобы компьютер работал без перерыва: без сна и с закрытой крышкой"]]
+        return {"pages": pages, "before": BEFORE, "tests": MANUAL_TESTS,
                 "groups": MANUAL_GROUPS, "win": IS_WIN, "admin": is_admin(), "version": VERSION,
                 "state": self._state()}
 
@@ -4049,6 +4224,14 @@ class WebApp:
             return [f"Отчёт не отправлен:\n{err}", BAD]
         self._set(status=datetime.now().strftime("Отправлено в Telegram в %H:%M"))
         return ["Отчёт отправлен в Telegram.", OK]
+
+    # ---------- режим 24/7 ----------
+    def power_get(self):
+        return power_status()
+
+    def power_set(self, on):
+        msg, tone = power_apply() if on else power_restore()
+        return [msg, tone, power_status()]
 
     # ---------- права и сброс ----------
     def elevate(self):
